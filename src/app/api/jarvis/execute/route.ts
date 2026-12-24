@@ -7,6 +7,7 @@ const executeBodySchema = z.object({
   action: z.enum([
     "navigate_dashboard",
     "navigate_profile",
+    "navigate_settings",
     "get_profile",
     "update_profile",
     "create_task",
@@ -19,7 +20,17 @@ const executeBodySchema = z.object({
 export async function POST(request: Request) {
   try {
     const { user, supabase } = await requireAuthenticatedUser();
-    const rawBody: unknown = await request.json();
+
+    let rawBody: unknown;
+    try {
+      rawBody = await request.json();
+    } catch {
+      return NextResponse.json(
+        { error: "Invalid JSON payload." },
+        { status: 400 }
+      );
+    }
+
     const parsed = executeBodySchema.safeParse(rawBody);
 
     if (!parsed.success) {
@@ -61,6 +72,8 @@ export async function POST(request: Request) {
 
     const result = await definition.execute(validatedParams.data, {
       userId: user.id,
+      userEmail: user.email,
+      userMetadata: (user.user_metadata ?? {}) as Record<string, unknown>,
       supabase,
       clientRequestId: parsed.data.clientRequestId,
     });

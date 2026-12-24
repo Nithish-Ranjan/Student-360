@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { Eye, EyeOff, Lock, Mail } from "lucide-react";
 import { createClient, isSupabaseConfigured } from "@/lib/supabase/client";
 import { loginSchema } from "@/features/auth/validation";
@@ -11,7 +11,6 @@ import { Button } from "@/components/ui/button";
 import { Alert } from "@/components/ui/alert";
 
 export function LoginForm() {
-  const router = useRouter();
   const searchParams = useSearchParams();
   const nextPath = searchParams.get("next");
   const safeNext =
@@ -64,27 +63,35 @@ export function LoginForm() {
       });
 
       if (error || !data.user) {
-        setFormError(
-          error?.message === "Invalid login credentials"
-            ? "Incorrect email address or password. Please try again."
-            : error?.message ?? "Unable to sign in. Please verify your credentials."
-        );
+        const msg = error?.message ?? "";
+        if (msg === "Invalid login credentials") {
+          setFormError("Incorrect email address or password. Please try again.");
+        } else if (msg.toLowerCase().includes("email not confirmed")) {
+          setFormError(
+            "Please verify your email address using the link we sent to your inbox before signing in."
+          );
+        } else {
+          setFormError(msg || "Unable to sign in. Please verify your credentials.");
+        }
         return;
       }
 
-      // Check onboarding state to guide new students seamlessly
-      const { data: profile } = await supabase
+      // Check onboarding state to guide new students seamlessly.
+      // If no profile row exists yet or onboarding is incomplete, send to /onboarding.
+      const { data: profile, error: profileError } = await supabase
         .from("student_profiles")
         .select("onboarding_completed")
         .eq("id", data.user.id)
         .maybeSingle();
 
-      if (profile && profile.onboarding_completed === false) {
-        router.push("/onboarding");
-      } else {
-        router.push(safeNext);
-      }
-      router.refresh();
+      const target =
+        !profileError && (!profile || profile.onboarding_completed === false)
+          ? "/onboarding"
+          : safeNext;
+
+      // Full navigation guarantees middleware & Server Components receive fresh session cookies.
+      window.location.assign(target);
+      return;
     } catch {
       setFormError("A network error occurred while signing in. Please try again.");
     } finally {

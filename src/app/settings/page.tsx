@@ -12,6 +12,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { JarvisVoiceStatus } from "@/components/jarvis/jarvis-voice-status";
 import { formatShortDate } from "@/utils/cn";
 
 export const metadata: Metadata = {
@@ -102,6 +103,7 @@ export default async function SettingsPage() {
               </div>
               <Badge variant="neutral">Browser controlled</Badge>
             </div>
+            <JarvisVoiceStatus />
           </CardContent>
         </Card>
 

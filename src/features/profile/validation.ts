@@ -9,6 +9,22 @@ const optionalTrimmed = (max: number) =>
     .nullable()
     .transform((v) => (v && v.length > 0 ? v : null));
 
+const optionalInt = (min: number, max: number, label: string) =>
+  z.preprocess(
+    (v) => {
+      if (v === undefined) return undefined;
+      if (v === null || v === "") return null;
+      return typeof v === "string" ? Number(v.trim()) : v;
+    },
+    z
+      .number({ invalid_type_error: `${label} must be a number.` })
+      .int(`${label} must be a whole number.`)
+      .min(min, `${label} must be at least ${min}.`)
+      .max(max, `${label} cannot exceed ${max}.`)
+      .nullable()
+      .optional()
+  );
+
 export const personalStepSchema = z.object({
   full_name: z
     .string()
@@ -85,9 +101,9 @@ export const profileUpdateSchema = z
     course_name: optionalTrimmed(140),
     degree_type: optionalTrimmed(80),
     department: optionalTrimmed(120),
-    course_duration_years: z.coerce.number().int().min(1).max(8).nullable().optional(),
-    current_academic_year: z.coerce.number().int().min(1).max(8).nullable().optional(),
-    expected_graduation_year: z.coerce.number().int().min(2000).max(2100).nullable().optional(),
+    course_duration_years: optionalInt(1, 8, "Course duration"),
+    current_academic_year: optionalInt(1, 8, "Current academic year"),
+    expected_graduation_year: optionalInt(2000, 2100, "Expected graduation year"),
     skills: z.array(z.string().trim().min(1).max(60)).max(30).optional(),
     interests: z.array(z.string().trim().min(1).max(60)).max(30).optional(),
     career_goals: optionalTrimmed(1500),
@@ -116,12 +132,15 @@ export const taskCreateSchema = z.object({
     .min(1, "Task title is required.")
     .max(200, "Task title cannot exceed 200 characters."),
   description: optionalTrimmed(2000),
-  due_date: z
-    .string()
-    .trim()
-    .regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD format for due date.")
-    .optional()
-    .nullable(),
+  due_date: z.preprocess(
+    (v) => (typeof v === "string" && v.trim() === "" ? null : v),
+    z
+      .string()
+      .trim()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD format for due date.")
+      .optional()
+      .nullable()
+  ),
   client_request_id: z.string().trim().max(100).optional(),
 });
 

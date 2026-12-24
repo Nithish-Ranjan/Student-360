@@ -85,10 +85,27 @@ export function RegisterForm() {
         return;
       }
 
+      // Supabase returns an empty identities array when email confirmations are on
+      // and the email is already registered (to prevent account enumeration).
+      if (
+        data.user &&
+        Array.isArray(data.user.identities) &&
+        data.user.identities.length === 0
+      ) {
+        setFormError(
+          "An account with this email address already exists. Please sign in or use Forgot password."
+        );
+        setPassword("");
+        setConfirmPassword("");
+        return;
+      }
+
       if (data.session) {
         setSuccessMessage(
           "Your account has been created. Redirecting you to student onboarding..."
         );
+        setPassword("");
+        setConfirmPassword("");
         window.location.assign("/onboarding");
         return;
       }

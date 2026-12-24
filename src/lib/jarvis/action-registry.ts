@@ -5,10 +5,17 @@ import type {
   JarvisActionResult,
 } from "@/types/jarvis";
 import { profileUpdateSchema, taskCreateSchema } from "@/features/profile/validation";
+import {
+  ensureStudentProfileRow,
+  formatProfileDatabaseError,
+  verifyProfileFieldsMatch,
+} from "@/lib/security/profile";
 import type { StudentProfile, StudentTask } from "@/types/database";
 
 export interface ActionExecutionContext {
   userId: string;
+  userEmail?: string;
+  userMetadata?: Record<string, unknown>;
   supabase: SupabaseClient;
   clientRequestId?: string;
 }
@@ -27,6 +34,22 @@ export interface JarvisActionDefinition<TSchema extends z.ZodTypeAny = z.ZodType
 
 const emptySchema = z.object({}).strict();
 
+const optionalNullableInt = (min: number, max: number, label: string) =>
+  z.preprocess(
+    (v) => {
+      if (v === undefined) return undefined;
+      if (v === null || v === "") return null;
+      return typeof v === "string" ? Number(v.trim()) : v;
+    },
+    z
+      .number({ invalid_type_error: `${label} must be a number.` })
+      .int(`${label} must be a whole number.`)
+      .min(min, `${label} must be at least ${min}.`)
+      .max(max, `${label} cannot exceed ${max}.`)
+      .nullable()
+      .optional()
+  );
+
 const updateProfileActionSchema = z
   .object({
     full_name: z.string().trim().min(2).max(120).optional(),
@@ -35,9 +58,9 @@ const updateProfileActionSchema = z
     course_name: z.string().trim().max(140).nullable().optional(),
     degree_type: z.string().trim().max(80).nullable().optional(),
     department: z.string().trim().max(120).nullable().optional(),
-    course_duration_years: z.coerce.number().int().min(1).max(8).nullable().optional(),
-    current_academic_year: z.coerce.number().int().min(1).max(8).nullable().optional(),
-    expected_graduation_year: z.coerce.number().int().min(2000).max(2100).nullable().optional(),
+    course_duration_years: optionalNullableInt(1, 8, "Course duration"),
+    current_academic_year: optionalNullableInt(1, 8, "Current academic year"),
+    expected_graduation_year: optionalNullableInt(2000, 2100, "Expected graduation year"),
     skills: z.array(z.string().trim().min(1).max(60)).max(30).optional(),
     interests: z.array(z.string().trim().min(1).max(60)).max(30).optional(),
     career_goals: z.string().trim().max(1500).nullable().optional(),
@@ -56,7 +79,7 @@ const navigateDashboardAction: JarvisActionDefinition<typeof emptySchema> = {
     return {
       success: true,
       action: "navigate_dashboard",
-      spokenSummary: "Taking you to your dashboard now.",
+      spokenSummary: "Opening your dashboard now.",
       verified: true,
       navigateTo: "/dashboard",
     };
@@ -65,7 +88,7 @@ const navigateDashboardAction: JarvisActionDefinition<typeof emptySchema> = {
 
 const navigateProfileAction: JarvisActionDefinition<typeof emptySchema> = {
   name: "navigate_profile",
-  description: "Navigate the student to My Profile & Settings.",
+  description: "Navigate the student to My Profile to view or edit their details.",
   inputSchema: emptySchema,
   requiresAuth: true,
   requiresConfirmation: false,
@@ -80,39 +103,78 @@ const navigateProfileAction: JarvisActionDefinition<typeof emptySchema> = {
   },
 };
 
+const navigateSettingsAction: JarvisActionDefinition<typeof emptySchema> = {
+  name: "navigate_settings",
+  description: "Navigate the student to Account Settings & Security.",
+  inputSchema: emptySchema,
+  requiresAuth: true,
+  requiresConfirmation: false,
+  async execute() {
+    return {
+      success: true,
+      action: "navigate_settings",
+      spokenSummary: "Opening your settings now.",
+      verified: true,
+      navigateTo: "/settings",
+    };
+  },
+};
+
 const getProfileAction: JarvisActionDefinition<typeof emptySchema> = {
   name: "get_profile",
-  description: "Retrieve the authenticated student's saved profile from Supabase.",
+  description: "Retrieve the authenticated student's saved profile details from Supabase.",
   inputSchema: emptySchema,
   requiresAuth: true,
   requiresConfirmation: false,
   async execute(_params, ctx) {
-    const { data, error } = await ctx.supabase
-      .from("student_profiles")
-      .select(
-        "id, full_name, email, college_name, course_name, degree_type, department, current_academic_year, course_duration_years, expected_graduation_year, skills, interests, career_goals, onboarding_completed"
-      )
-      .eq("id", ctx.userId)
-      .single();
+    const ensured = await ensureStudentProfileRow(ctx.supabase, {
+      id: ctx.userId,
+      email: ctx.userEmail,
+      user_metadata: ctx.userMetadata ?? {},
+    });
 
-    if (error || !data) {
+    if (!ensured.profile) {
       return {
         success: false,
         action: "get_profile",
-        spokenSummary: "I could not retrieve your profile details at the moment.",
+        spokenSummary: "I could not retrieve your profile details from Supabase right now.",
         verified: false,
-        error: error?.message ?? "Profile not found",
+        error: ensured.error ?? "Profile not found",
       };
     }
 
-    const profile = data as Partial<StudentProfile>;
+    const profile: Partial<StudentProfile> = {
+      id: ensured.profile.id,
+      full_name: ensured.profile.full_name,
+      email: ensured.profile.email,
+      college_name: ensured.profile.college_name,
+      course_name: ensured.profile.course_name,
+      degree_type: ensured.profile.degree_type,
+      department: ensured.profile.department,
+      current_academic_year: ensured.profile.current_academic_year,
+      course_duration_years: ensured.profile.course_duration_years,
+      expected_graduation_year: ensured.profile.expected_graduation_year,
+      skills: ensured.profile.skills,
+      interests: ensured.profile.interests,
+      career_goals: ensured.profile.career_goals,
+      onboarding_completed: ensured.profile.onboarding_completed,
+    };
+
     const parts: string[] = [];
     parts.push(`Your profile is registered under ${profile.full_name ?? "your name"}.`);
+
     if (profile.course_name && profile.college_name) {
       parts.push(`You are studying ${profile.course_name} at ${profile.college_name}.`);
     } else if (profile.college_name) {
-      parts.push(`Your institution is listed as ${profile.college_name}.`);
+      parts.push(`Your college is listed as ${profile.college_name}.`);
+    } else if (profile.course_name) {
+      parts.push(`Your course is listed as ${profile.course_name}.`);
     }
+
+    if (profile.department) {
+      parts.push(`Your department is ${profile.department}.`);
+    }
+
     if (profile.current_academic_year) {
       parts.push(
         profile.course_duration_years
@@ -120,8 +182,22 @@ const getProfileAction: JarvisActionDefinition<typeof emptySchema> = {
           : `You are in academic year ${profile.current_academic_year}.`
       );
     }
+
+    if (profile.expected_graduation_year) {
+      parts.push(`Expected graduation is ${profile.expected_graduation_year}.`);
+    }
+
     if (profile.skills && profile.skills.length > 0) {
-      parts.push(`You have ${profile.skills.length} skills recorded.`);
+      const sample = profile.skills.slice(0, 4).join(", ");
+      const more = profile.skills.length > 4 ? `, and ${profile.skills.length - 4} more` : "";
+      parts.push(`Your skills include ${sample}${more}.`);
+    }
+
+    if (profile.career_goals) {
+      const trimmedGoal = profile.career_goals.trim();
+      const shortGoal =
+        trimmedGoal.length > 120 ? `${trimmedGoal.slice(0, 117)}...` : trimmedGoal;
+      parts.push(`Your career goal is: ${shortGoal}`);
     }
 
     return {
@@ -133,6 +209,17 @@ const getProfileAction: JarvisActionDefinition<typeof emptySchema> = {
     };
   },
 };
+
+function formatFieldValueForSpeech(key: string, value: unknown): string {
+  const label = key.replaceAll("_", " ");
+  if (Array.isArray(value)) {
+    return value.length > 0 ? `${label} to ${value.join(", ")}` : `${label} to empty`;
+  }
+  if (value === null || value === "") {
+    return `cleared ${label}`;
+  }
+  return `${label} to ${String(value)}`;
+}
 
 const updateProfileAction: JarvisActionDefinition<typeof updateProfileActionSchema> = {
   name: "update_profile",
@@ -147,9 +234,49 @@ const updateProfileAction: JarvisActionDefinition<typeof updateProfileActionSche
       return {
         success: false,
         action: "update_profile",
-        spokenSummary: "Those profile details did not pass validation. Please try again.",
+        spokenSummary:
+          parsed.error.issues[0]?.message ??
+          "Those profile details did not pass validation. Please try again.",
         verified: false,
         error: parsed.error.issues[0]?.message ?? "Invalid profile update",
+      };
+    }
+
+    // Ensure profile row exists before updating so PostgREST never silently updates 0 rows.
+    const ensured = await ensureStudentProfileRow(ctx.supabase, {
+      id: ctx.userId,
+      email: ctx.userEmail,
+      user_metadata: ctx.userMetadata ?? {},
+    });
+
+    if (!ensured.profile) {
+      return {
+        success: false,
+        action: "update_profile",
+        spokenSummary: "I could not access your profile record in Supabase to apply that update.",
+        verified: false,
+        error: ensured.error ?? "Profile record unavailable",
+      };
+    }
+
+    // Cross-field validation against existing DB values for partial updates.
+    const nextYear =
+      parsed.data.current_academic_year !== undefined
+        ? parsed.data.current_academic_year
+        : ensured.profile.current_academic_year;
+    const nextDuration =
+      parsed.data.course_duration_years !== undefined
+        ? parsed.data.course_duration_years
+        : ensured.profile.course_duration_years;
+
+    if (nextYear != null && nextDuration != null && nextYear > nextDuration) {
+      const msg = `Current academic year (${nextYear}) cannot exceed your course duration of ${nextDuration} years.`;
+      return {
+        success: false,
+        action: "update_profile",
+        spokenSummary: msg,
+        verified: false,
+        error: msg,
       };
     }
 
@@ -159,20 +286,21 @@ const updateProfileAction: JarvisActionDefinition<typeof updateProfileActionSche
       .eq("id", ctx.userId);
 
     if (updateError) {
+      const friendly = formatProfileDatabaseError(updateError);
       return {
         success: false,
         action: "update_profile",
-        spokenSummary: "I could not save the update to your profile.",
+        spokenSummary: friendly,
         verified: false,
         error: updateError.message,
       };
     }
 
-    // Verify persisted state with a fresh read
+    // Verify persisted state with a fresh read and compare every updated field.
     const { data: verifiedRow, error: verifyError } = await ctx.supabase
       .from("student_profiles")
       .select(
-        "id, full_name, phone, college_name, course_name, degree_type, department, course_duration_years, current_academic_year, expected_graduation_year, skills, interests, career_goals"
+        "id, full_name, phone, college_name, course_name, degree_type, department, course_duration_years, current_academic_year, expected_graduation_year, skills, interests, career_goals, updated_at"
       )
       .eq("id", ctx.userId)
       .single();
@@ -182,17 +310,40 @@ const updateProfileAction: JarvisActionDefinition<typeof updateProfileActionSche
         success: false,
         action: "update_profile",
         spokenSummary:
-          "The update was submitted, though I could not verify the saved record.",
+          "The update was submitted, though I could not verify the saved record in Supabase.",
         verified: false,
         error: verifyError?.message ?? "Verification read failed",
       };
     }
 
-    const updatedFields = Object.keys(parsed.data).map((k) => k.replaceAll("_", " "));
+    const mismatches = verifyProfileFieldsMatch(
+      parsed.data as Record<string, unknown>,
+      verifiedRow as Record<string, unknown>
+    );
+
+    if (mismatches.length > 0) {
+      return {
+        success: false,
+        action: "update_profile",
+        spokenSummary:
+          "I submitted the update, but the saved values did not match when I verified your profile.",
+        verified: false,
+        error: `Field mismatch on: ${mismatches.join(", ")}`,
+      };
+    }
+
+    const descriptions = Object.entries(parsed.data).map(([k, v]) =>
+      formatFieldValueForSpeech(k, v)
+    );
+    const spokenDetail =
+      descriptions.length === 1 && !descriptions[0]!.startsWith("cleared ")
+        ? `updated your ${descriptions[0]}`
+        : `updated ${descriptions.join(", ")}`;
+
     return {
       success: true,
       action: "update_profile",
-      spokenSummary: `Done. I have updated and verified your ${updatedFields.join(", ")}.`,
+      spokenSummary: `Done. I have ${spokenDetail} and verified it in your profile.`,
       verified: true,
       data: { profile: verifiedRow, updatedFields: Object.keys(parsed.data) },
     };
@@ -222,7 +373,7 @@ const createTaskAction: JarvisActionDefinition<typeof taskCreateSchema> = {
         return {
           success: true,
           action: "create_task",
-          spokenSummary: `That task, "${task.title}", is already saved.`,
+          spokenSummary: `That task, "${task.title}", is already saved and verified.`,
           verified: true,
           data: { task, deduplicated: true },
         };
@@ -243,29 +394,48 @@ const createTaskAction: JarvisActionDefinition<typeof taskCreateSchema> = {
       .single();
 
     if (insertError || !inserted) {
+      if (insertError?.code === "23505" && requestId) {
+        const { data: existing } = await ctx.supabase
+          .from("tasks")
+          .select("id, title, description, due_date, status, created_at")
+          .eq("user_id", ctx.userId)
+          .eq("client_request_id", requestId)
+          .maybeSingle();
+        if (existing) {
+          const task = existing as StudentTask;
+          return {
+            success: true,
+            action: "create_task",
+            spokenSummary: `That task, "${task.title}", is already saved and verified.`,
+            verified: true,
+            data: { task, deduplicated: true },
+          };
+        }
+      }
+
       return {
         success: false,
         action: "create_task",
-        spokenSummary: "I could not create that task right now.",
+        spokenSummary: "I could not save that task to Supabase right now.",
         verified: false,
         error: insertError?.message ?? "Insert failed",
       };
     }
 
-    // Verify persisted task row
+    // Verify persisted task row with a fresh read and confirm title matches
     const { data: verifiedRow, error: verifyError } = await ctx.supabase
       .from("tasks")
-      .select("id, title, due_date, status")
+      .select("id, title, description, due_date, status")
       .eq("id", inserted.id)
       .eq("user_id", ctx.userId)
       .single();
 
-    if (verifyError || !verifiedRow) {
+    if (verifyError || !verifiedRow || verifiedRow.title !== params.title) {
       return {
         success: false,
         action: "create_task",
         spokenSummary:
-          "The task request was sent, though I could not verify that it was saved.",
+          "The task request was sent, though I could not verify that it was saved in Supabase.",
         verified: false,
         error: verifyError?.message ?? "Verification read failed",
       };
@@ -307,6 +477,11 @@ export const JARVIS_ACTION_REGISTRY: Record<
     ...navigateProfileAction,
     execute: (params, ctx) =>
       navigateProfileAction.execute(params as z.infer<typeof emptySchema>, ctx),
+  },
+  navigate_settings: {
+    ...navigateSettingsAction,
+    execute: (params, ctx) =>
+      navigateSettingsAction.execute(params as z.infer<typeof emptySchema>, ctx),
   },
   get_profile: {
     ...getProfileAction,

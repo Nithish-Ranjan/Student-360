@@ -19,6 +19,7 @@ export type JarvisMode = "authenticated" | "auth_onboarding";
 export type JarvisActionName =
   | "navigate_dashboard"
   | "navigate_profile"
+  | "navigate_settings"
   | "get_profile"
   | "update_profile"
   | "create_task";

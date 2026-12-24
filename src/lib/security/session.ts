@@ -1,5 +1,9 @@
 import { redirect } from "next/navigation";
 import { createClient, isServerSupabaseConfigured } from "@/lib/supabase/server";
+import {
+  deriveStudentDisplayName,
+  ensureStudentProfileRow,
+} from "@/lib/security/profile";
 import type { StudentProfile } from "@/types/database";
 
 export async function requireProfilePageSession(): Promise<{
@@ -20,31 +24,26 @@ export async function requireProfilePageSession(): Promise<{
     redirect("/login");
   }
 
-  const { data: existingProfile } = await supabase
-    .from("student_profiles")
-    .select("*")
-    .eq("id", user.id)
-    .maybeSingle();
+  const ensured = await ensureStudentProfileRow(supabase, user);
 
-  if (existingProfile) {
+  if (ensured.profile) {
     return {
       userId: user.id,
-      userEmail: user.email ?? existingProfile.email ?? "",
-      profile: existingProfile as StudentProfile,
+      userEmail: user.email ?? ensured.profile.email ?? "",
+      profile: ensured.profile,
     };
   }
 
-  // Fallback object if trigger has not yet populated a row
-  const derivedName =
-    (typeof user.user_metadata?.full_name === "string" &&
-      user.user_metadata.full_name.trim()) ||
-    user.email?.split("@")[0] ||
-    "Student";
+  console.error(
+    "[STUDENT 360 Session] Could not load or ensure student_profiles row:",
+    ensured.error ?? "Unknown error"
+  );
 
+  // Honest minimal shell object only if the database could not be reached.
   const now = new Date().toISOString();
   const fallbackProfile: StudentProfile = {
     id: user.id,
-    full_name: derivedName,
+    full_name: deriveStudentDisplayName(user),
     email: user.email ?? "",
     profile_image: null,
     phone: null,

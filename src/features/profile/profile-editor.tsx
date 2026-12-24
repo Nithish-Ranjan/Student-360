@@ -39,6 +39,30 @@ export function ProfileEditor({ initialProfile }: { initialProfile: StudentProfi
   const [success, setSuccess] = React.useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = React.useState<Record<string, string>>({});
 
+  // Keep form fields synchronized when server data refreshes (e.g., after a JARVIS profile update).
+  React.useEffect(() => {
+    setFullName(initialProfile.full_name ?? "");
+    setPhone(initialProfile.phone ?? "");
+    setCollegeName(initialProfile.college_name ?? "");
+    setCourseName(initialProfile.course_name ?? "");
+    setDegreeType(initialProfile.degree_type ?? "");
+    setDepartment(initialProfile.department ?? "");
+    setCourseDuration(
+      initialProfile.course_duration_years ? String(initialProfile.course_duration_years) : ""
+    );
+    setCurrentYear(
+      initialProfile.current_academic_year ? String(initialProfile.current_academic_year) : ""
+    );
+    setGraduationYear(
+      initialProfile.expected_graduation_year
+        ? String(initialProfile.expected_graduation_year)
+        : ""
+    );
+    setSkillsText((initialProfile.skills ?? []).join(", "));
+    setInterestsText((initialProfile.interests ?? []).join(", "));
+    setCareerGoals(initialProfile.career_goals ?? "");
+  }, [initialProfile]);
+
   async function handleSave(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setError(null);
@@ -79,12 +103,42 @@ export function ProfileEditor({ initialProfile }: { initialProfile: StudentProfi
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(parsed.data),
       });
-      const json = (await res.json()) as { error?: string; verified?: boolean };
-      if (!res.ok) {
-        setError(json.error ?? "Unable to save profile updates.");
+      const json = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        verified?: boolean;
+        profile?: StudentProfile;
+        message?: string;
+      };
+      if (!res.ok || json.verified !== true || !json.profile) {
+        setError(
+          json.error ??
+            "Profile changes could not be verified in Supabase. Please try again."
+        );
         return;
       }
-      setSuccess("Your profile changes have been saved and verified in Supabase.");
+
+      const saved = json.profile;
+      setFullName(saved.full_name ?? "");
+      setPhone(saved.phone ?? "");
+      setCollegeName(saved.college_name ?? "");
+      setCourseName(saved.course_name ?? "");
+      setDegreeType(saved.degree_type ?? "");
+      setDepartment(saved.department ?? "");
+      setCourseDuration(
+        saved.course_duration_years ? String(saved.course_duration_years) : ""
+      );
+      setCurrentYear(
+        saved.current_academic_year ? String(saved.current_academic_year) : ""
+      );
+      setGraduationYear(
+        saved.expected_graduation_year ? String(saved.expected_graduation_year) : ""
+      );
+      setSkillsText((saved.skills ?? []).join(", "));
+      setInterestsText((saved.interests ?? []).join(", "));
+      setCareerGoals(saved.career_goals ?? "");
+      setSuccess(
+        json.message ?? "Your profile changes have been saved and verified in Supabase."
+      );
       router.refresh();
     } catch {
       setError("Network error while saving changes. Please try again.");

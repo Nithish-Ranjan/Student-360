@@ -29,6 +29,7 @@ export function OnboardingWizard({ initialProfile }: { initialProfile: StudentPr
   const [step, setStep] = React.useState(1);
   const [saving, setSaving] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  const [success, setSuccess] = React.useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = React.useState<Record<string, string>>({});
 
   // Form state initialized strictly from saved profile
@@ -69,15 +70,23 @@ export function OnboardingWizard({ initialProfile }: { initialProfile: StudentPr
   async function persistPatch(payload: Record<string, unknown>): Promise<boolean> {
     setSaving(true);
     setError(null);
+    setSuccess(null);
     try {
       const res = await fetch("/api/profile", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
-      const json = (await res.json()) as { error?: string };
-      if (!res.ok) {
-        setError(json.error ?? "Could not save your progress. Please try again.");
+      const json = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        verified?: boolean;
+        profile?: StudentProfile;
+      };
+      if (!res.ok || json.verified !== true || !json.profile) {
+        setError(
+          json.error ??
+            "Could not verify that your progress was saved to Supabase. Please try again."
+        );
         return false;
       }
       return true;
@@ -104,7 +113,10 @@ export function OnboardingWizard({ initialProfile }: { initialProfile: StudentPr
         return;
       }
       const ok = await persistPatch(parsed.data);
-      if (ok) setStep(2);
+      if (ok) {
+        setSuccess("Personal information saved to Supabase.");
+        setStep(2);
+      }
       return;
     }
 
@@ -125,6 +137,7 @@ export function OnboardingWizard({ initialProfile }: { initialProfile: StudentPr
         if (Number(currentYear) > parsed.data.course_duration_years) {
           setCurrentYear(String(parsed.data.course_duration_years));
         }
+        setSuccess("Academic information saved to Supabase.");
         setStep(3);
       }
       return;
@@ -146,7 +159,10 @@ export function OnboardingWizard({ initialProfile }: { initialProfile: StudentPr
         return;
       }
       const ok = await persistPatch(parsed.data);
-      if (ok) setStep(4);
+      if (ok) {
+        setSuccess("Academic progress saved to Supabase.");
+        setStep(4);
+      }
       return;
     }
 
@@ -165,6 +181,7 @@ export function OnboardingWizard({ initialProfile }: { initialProfile: StudentPr
         onboarding_completed: true,
       });
       if (ok) {
+        setSuccess("Onboarding complete and verified in Supabase. Opening dashboard...");
         router.push("/dashboard");
         router.refresh();
       }
@@ -242,6 +259,7 @@ export function OnboardingWizard({ initialProfile }: { initialProfile: StudentPr
         <Card className="shadow-sm">
           <CardContent className="p-6 sm:p-8 space-y-5">
             {error && <Alert variant="danger">{error}</Alert>}
+            {success && !error && <Alert variant="success">{success}</Alert>}
 
             {step === 1 && (
               <div className="space-y-4">
