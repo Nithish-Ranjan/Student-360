@@ -1,0 +1,51 @@
+export type JarvisState =
+  | "INITIALIZING"
+  | "PERMISSION_REQUIRED"
+  | "STANDBY"
+  | "WAKE_WORD_DETECTED"
+  | "COMMAND_LISTENING"
+  | "PROCESSING"
+  | "COLLECTING_INFORMATION"
+  | "WAITING_FOR_CONFIRMATION"
+  | "EXECUTING_ACTION"
+  | "VERIFYING_ACTION"
+  | "SPEAKING"
+  | "RECOVERING"
+  | "ERROR"
+  | "DISABLED";
+
+export type JarvisMode = "authenticated" | "auth_onboarding";
+
+export type JarvisActionName =
+  | "navigate_dashboard"
+  | "navigate_profile"
+  | "get_profile"
+  | "update_profile"
+  | "create_task";
+
+export interface JarvisActionResult {
+  success: boolean;
+  action: JarvisActionName;
+  spokenSummary: string;
+  verified: boolean;
+  data?: Record<string, unknown>;
+  navigateTo?: string;
+  error?: string;
+}
+
+export interface JarvisDecision {
+  intent: "action" | "follow_up" | "confirm" | "reply" | "unsupported";
+  action?: JarvisActionName;
+  parameters?: Record<string, unknown>;
+  requiresConfirmation?: boolean;
+  confirmationPrompt?: string;
+  spokenResponse: string;
+  followUpQuestion?: string;
+}
+
+export interface JarvisPendingAction {
+  action: JarvisActionName;
+  parameters: Record<string, unknown>;
+  summary: string;
+  requestId: string;
+}

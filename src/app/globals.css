@@ -1,0 +1,156 @@
+@import "tailwindcss";
+
+/* ==========================================================================
+   STUDENT 360 — Design System Tokens
+   Visual direction: warm beige & neutral canvas, muted emerald & sage green,
+   restrained gold accents, editorial serif + refined sans typography.
+   Strict light theme.
+   ========================================================================== */
+
+@theme inline {
+  /* Backgrounds & Surfaces */
+  --color-canvas: #f6f2eb;
+  --color-canvas-subtle: #efe9de;
+  --color-surface: #faf7f2;
+  --color-surface-elevated: #fdfbf7;
+  --color-surface-inset: #ece5d8;
+
+  /* Borders */
+  --color-border: #e2d9ca;
+  --color-border-strong: #cfc4b1;
+  --color-border-subtle: #eae3d6;
+
+  /* Ink / Text */
+  --color-ink: #1e2421;
+  --color-ink-secondary: #4a544e;
+  --color-ink-muted: #6e7872;
+  --color-ink-subtle: #8c948f;
+
+  /* Muted Emerald & Sage (Primary Brand) */
+  --color-emerald: #2c5e4f;
+  --color-emerald-hover: #224a3e;
+  --color-emerald-deep: #1b3b31;
+  --color-emerald-soft: #e6eeea;
+  --color-emerald-border: #c2d4cb;
+  --color-sage: #6d8c7e;
+  --color-sage-soft: #edf2ef;
+
+  /* Restrained Gold Accent */
+  --color-gold: #b08b43;
+  --color-gold-hover: #967435;
+  --color-gold-soft: #f5eee0;
+  --color-gold-border: #e3d3b1;
+
+  /* Semantic Status Colors */
+  --color-success: #2c6e4f;
+  --color-success-soft: #e5f0ea;
+  --color-success-border: #bdd6c8;
+
+  --color-warning: #9a6e24;
+  --color-warning-soft: #f6efe0;
+  --color-warning-border: #e2cfa4;
+
+  --color-danger: #9e3f3b;
+  --color-danger-soft: #f6e7e6;
+  --color-danger-border: #e1c0be;
+
+  --color-info: #3a6073;
+  --color-info-soft: #e7eef2;
+  --color-info-border: #c3d3dc;
+
+  /* Typography */
+  --font-sans: var(--font-jakarta), "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-display: var(--font-fraunces), "Fraunces", Georgia, serif;
+
+  /* Border Radius */
+  --radius-sm: 0.5rem;
+  --radius-md: 0.75rem;
+  --radius-lg: 1rem;
+  --radius-xl: 1.25rem;
+  --radius-pill: 9999px;
+
+  /* Shadows (subtle, warm-tinted) */
+  --shadow-xs: 0 1px 2px rgba(30, 36, 33, 0.04);
+  --shadow-sm: 0 2px 8px rgba(30, 36, 33, 0.05), 0 1px 2px rgba(30, 36, 33, 0.03);
+  --shadow-md: 0 8px 24px rgba(30, 36, 33, 0.06), 0 2px 6px rgba(30, 36, 33, 0.04);
+  --shadow-lg: 0 16px 40px rgba(30, 36, 33, 0.08), 0 4px 12px rgba(30, 36, 33, 0.04);
+}
+
+:root {
+  color-scheme: light;
+}
+
+html {
+  background-color: #f6f2eb;
+  color: #1e2421;
+  scroll-behavior: smooth;
+}
+
+body {
+  background-color: #f6f2eb;
+  color: #1e2421;
+  font-family: var(--font-sans);
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overflow-x: hidden;
+}
+
+/* Subtle custom focus ring for keyboard accessibility */
+:focus-visible {
+  outline: 2px solid #2c5e4f;
+  outline-offset: 2px;
+}
+
+/* Custom warm scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: #efe9de;
+}
+::-webkit-scrollbar-thumb {
+  background: #cfc4b1;
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #b9ab94;
+}
+
+/* Refined, calm pulse for active JARVIS voice orb (only when genuinely active) */
+@keyframes jarvis-breathe {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 0.75;
+  }
+  50% {
+    transform: scale(1.16);
+    opacity: 0.35;
+  }
+}
+
+@keyframes jarvis-spin-slow {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.jarvis-ring-pulse {
+  animation: jarvis-breathe 2.4s ease-in-out infinite;
+}
+
+.jarvis-ring-orbit {
+  animation: jarvis-spin-slow 6s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .jarvis-ring-pulse,
+  .jarvis-ring-orbit {
+    animation: none;
+  }
+}
