@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { createGeminiClient, getGeminiConfig, isGeminiConfigured } from "@/lib/gemini/client";
+import { aiOrchestrator, AIOrchestratorError } from "@/lib/ai/orchestrator";
+import { aiTelemetry } from "@/lib/ai/telemetry";
 import { describeActionsForPrompt } from "@/lib/jarvis/action-registry";
 import { matchFastPathCommand } from "@/lib/jarvis/fast-path";
 import {
@@ -63,6 +64,16 @@ function stripJsonCodeFences(raw: string): string {
   return fenced ? (fenced[1] ?? "").trim() : trimmed;
 }
 
+function buildCompactProfileContext(profile?: JarvisProfileContext): string {
+  if (!profile) return "none";
+  const bits: string[] = [];
+  if (profile.full_name) bits.push(`name=${profile.full_name}`);
+  if (profile.course_name) bits.push(`course=${profile.course_name}`);
+  if (profile.college_name) bits.push(`college=${profile.college_name}`);
+  if (profile.skills && profile.skills.length > 0) bits.push(`skills=[${profile.skills.join(",")}]`);
+  return bits.join("; ") || "minimal";
+}
+
 function buildSystemPrompt(
   mode: JarvisMode,
   currentPath: string,
@@ -71,44 +82,14 @@ function buildSystemPrompt(
   const todayIso = new Date().toISOString().slice(0, 10);
 
   if (mode === "auth_onboarding") {
-    return `You are JARVIS, the calm, composed, British-English voice assistant for STUDENT 360.
-You are operating in LIMITED AUTHENTICATION ONBOARDING mode on route "${currentPath}".
-- Keep responses concise (1-2 short sentences), calm, and suited to speech.
-- NEVER ask for passwords or sensitive credentials.
-- NEVER claim to have logged in or created an account yourself.
-- Always return intent "reply" or "unsupported" with no database actions.
-
-Respond strictly as JSON: { "intent": "reply", "spokenResponse": "..." }`;
+    return `JARVIS (STUDENT 360) limited auth mode on "${currentPath}". 1-2 short British English sentences. Never ask for passwords. Never claim login succeeded. Return JSON: {"intent":"reply","spokenResponse":"..."}`;
   }
 
-  return `You are JARVIS, the calm, composed, British-English voice assistant for STUDENT 360 (Phase 2).
-Current route: "${currentPath}". Today's date: "${todayIso}".
-Student profile snapshot (read-only): ${profileContext ? JSON.stringify(profileContext) : "Not available."}
-
-Available typed backend actions (ONLY these exact names):
+  return `JARVIS (STUDENT 360) on "${currentPath}", date ${todayIso}. Profile: ${buildCompactProfileContext(profileContext)}.
+Actions (exact names only):
 ${describeActionsForPrompt()}
-
-Rules:
-- Never generate SQL, JavaScript, or shell commands.
-- Keep spokenResponse concise, polite, and British English (1-2 sentences).
-- Never claim a mutation or analysis has already succeeded before execution.
-- Navigation & read actions: set requiresConfirmation=false.
-- Mutating actions (update_profile, create_task, add_learning_resource, create_project, update_portfolio): set requiresConfirmation=true and include a clear confirmationPrompt summarizing the action.
-- If the student asks to "compare my resume with a job description", navigate_resume so they can paste or upload the JD cleanly.
-- If the student asks to "add a skill", merge it with existing skills from the snapshot so nothing is wiped.
-- If required details are missing (e.g. "create a task" without title, "create a project" without title, "show skill gaps" without target role), set intent="follow_up", action=null, and ask clearly in spokenResponse and followUpQuestion.
-- Resolve relative dates ("tomorrow", "next Friday") relative to "${todayIso}" as YYYY-MM-DD.
-
-Respond strictly as JSON matching:
-{
-  "intent": "action" | "follow_up" | "confirm" | "reply" | "unsupported",
-  "action": string | null,
-  "parameters": { ... },
-  "requiresConfirmation": boolean,
-  "confirmationPrompt": string | null,
-  "spokenResponse": string,
-  "followUpQuestion": string | null
-}`;
+Rules: Concise British English (1-2 sentences). Never invent SQL/JS/success. Mutations (update_profile, create_task, add_learning_resource, create_project, update_portfolio) requireConfirmation=true. Missing info -> intent="follow_up", action=null. Merge new skills with existing. Resolve relative dates to YYYY-MM-DD.
+JSON: {"intent":"action"|"follow_up"|"confirm"|"reply"|"unsupported","action":string|null,"parameters":{},"requiresConfirmation":boolean,"confirmationPrompt":string|null,"spokenResponse":string,"followUpQuestion":string|null}`;
 }
 
 export async function interpretJarvisUtterance(options: {
@@ -118,80 +99,62 @@ export async function interpretJarvisUtterance(options: {
   followUpContext?: string;
   pendingActionSummary?: string;
   profileContext?: JarvisProfileContext;
-}): Promise<JarvisDecision> {
-  if (!isGeminiConfigured("jarvis")) {
-    // Allow deterministic zero-token commands even if Gemini key is missing
-    if (options.mode === "authenticated" && !options.followUpContext && !options.pendingActionSummary) {
-      const fast = matchFastPathCommand(options.utterance);
-      if (fast) return fast;
+}): Promise<JarvisDecision & { source?: "local" | "gemini" }> {
+  // 1. LOCAL PROCESSING FIRST — 0 Gemini tokens for known commands!
+  if (
+    options.mode === "authenticated" &&
+    !options.followUpContext &&
+    !options.pendingActionSummary
+  ) {
+    const localMatch = matchFastPathCommand(options.utterance);
+    if (localMatch) {
+      aiTelemetry.recordRequest("JARVIS_AI");
+      aiTelemetry.recordLocalHandled("JARVIS_AI");
+      return { ...localMatch, source: "local" };
     }
-    throw new JarvisEngineError(
-      "GEMINI_API_KEY is not configured.",
-      "Gemini reasoning is not configured on the server yet. Please add GEMINI_API_KEY to enable JARVIS.",
-      503
-    );
   }
 
-  // Zero-token fast path for unmistakable direct commands (navigation, dialogs, direct reads)
-  if (options.mode === "authenticated" && !options.followUpContext && !options.pendingActionSummary) {
-    const fast = matchFastPathCommand(options.utterance);
-    if (fast) return fast;
-  }
-
-  const ai = createGeminiClient("jarvis");
-  const model = getGeminiConfig("jarvis").model;
-
+  // 2. Fallback to high-priority JARVIS_AI Gemini orchestrator ONLY when needed
   const parts: string[] = [];
   if (options.pendingActionSummary) {
-    parts.push(`Pending action awaiting confirmation: ${options.pendingActionSummary}`);
+    parts.push(`Pending: ${options.pendingActionSummary}`);
   }
   if (options.followUpContext) {
-    parts.push(`Previous follow-up context: ${options.followUpContext}`);
+    parts.push(`Context: ${options.followUpContext}`);
   }
-  parts.push(`Student said: "${options.utterance}"`);
+  parts.push(`Said: "${options.utterance}"`);
 
-  let responseText: string | undefined;
+  let responseText = "";
   try {
-    const response = await ai.models.generateContent({
-      model,
-      contents: parts.join("\n"),
-      config: {
-        systemInstruction: buildSystemPrompt(
-          options.mode,
-          options.currentPath,
-          options.profileContext
-        ),
-        responseMimeType: "application/json",
-        temperature: 0.15,
-        maxOutputTokens: 320,
-      },
+    const res = await aiOrchestrator.generate({
+      service: "JARVIS_AI",
+      systemInstruction: buildSystemPrompt(
+        options.mode,
+        options.currentPath,
+        options.profileContext
+      ),
+      prompt: parts.join("\n"),
+      responseMimeType: "application/json",
+      maxOutputTokens: 280,
+      temperature: 0.15,
     });
-    responseText = response.text?.trim();
+    responseText = res.text;
   } catch (err) {
-    const status =
-      typeof err === "object" && err !== null && "status" in err
-        ? Number((err as { status?: unknown }).status)
-        : 502;
-    const message = err instanceof Error ? err.message : "Gemini request failed";
-    console.error("[JARVIS Gemini Error]", status, message.slice(0, 300));
-    if (status === 404) {
-      throw new JarvisEngineError("Model unavailable.", "The configured Gemini model is unavailable.", 502);
-    }
-    if (status === 429) {
-      throw new JarvisEngineError("Rate limit.", "Too many requests right now. Please try again shortly.", 429);
+    if (err instanceof AIOrchestratorError) {
+      return {
+        intent: "unsupported",
+        spokenResponse:
+          err.code === "RATE_LIMITED" || err.code === "CIRCUIT_OPEN" || err.code === "UNAVAILABLE"
+            ? "Gemini is temporarily busy, so I can only run direct commands like open dashboard, open resume, upload resume, show pending tasks, or open portfolio right now."
+            : err.userMessage,
+        source: "local",
+      };
     }
     throw new JarvisEngineError(
-      "Gemini request failed.",
-      "I could not reach Gemini to understand that request. Please check your connection.",
+      "JARVIS reasoning failed.",
+      "I could not process that request right now. Simple navigation commands remain available.",
       502
     );
-  }
-
-  if (!responseText) {
-    return {
-      intent: "reply",
-      spokenResponse: "Pardon me, I did not catch that clearly. Could you repeat it?",
-    };
   }
 
   let parsedJson: unknown;
@@ -200,7 +163,8 @@ export async function interpretJarvisUtterance(options: {
   } catch {
     return {
       intent: "reply",
-      spokenResponse: "I had trouble structuring that request. Please try phrasing it differently.",
+      spokenResponse: "I had trouble structuring that request. Please phrase it differently.",
+      source: "gemini",
     };
   }
 
@@ -208,12 +172,13 @@ export async function interpretJarvisUtterance(options: {
   if (!validated.success) {
     return {
       intent: "reply",
-      spokenResponse: "I had trouble structuring that request. Please phrase it a little differently.",
+      spokenResponse: "I had trouble structuring that request. Please try again.",
+      source: "gemini",
     };
   }
 
   if (options.mode === "auth_onboarding") {
-    return { intent: "reply", spokenResponse: validated.data.spokenResponse };
+    return { intent: "reply", spokenResponse: validated.data.spokenResponse, source: "gemini" };
   }
 
   if (validated.data.intent === "action" && !validated.data.action) {
@@ -225,8 +190,9 @@ export async function interpretJarvisUtterance(options: {
       followUpQuestion:
         validated.data.followUpQuestion ??
         "Could you clarify which action you would like me to perform?",
+      source: "gemini",
     };
   }
 
-  return validated.data;
+  return { ...validated.data, source: "gemini" };
 }

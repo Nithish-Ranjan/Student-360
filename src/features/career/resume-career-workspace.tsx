@@ -307,11 +307,13 @@ export function ResumeCareerWorkspace({
       const json = (await res.json().catch(() => ({}))) as {
         analysis?: ResumeAnalysisRecord;
         error?: string;
+        aiWarning?: string | null;
       };
       if (!res.ok || !json.analysis) {
-        setAnalysisError(json.error ?? "AI resume analysis failed.");
+        setAnalysisError(json.error ?? "Resume analysis failed.");
         return;
       }
+      if (json.aiWarning) setAnalysisError(json.aiWarning);
       setAnalyses((prev) => [json.analysis!, ...prev]);
     } catch {
       setAnalysisError("Network error while analyzing resume.");
@@ -357,11 +359,13 @@ export function ResumeCareerWorkspace({
       const json = (await res.json().catch(() => ({}))) as {
         match?: JobMatchRecord;
         error?: string;
+        aiWarning?: string | null;
       };
       if (!res.ok || !json.match) {
         setMatchError(json.error ?? "Job description matching failed.");
         return;
       }
+      if (json.aiWarning) setMatchError(json.aiWarning);
       setMatches((prev) => [json.match!, ...prev]);
     } catch {
       setMatchError("Network error while running job match.");
@@ -388,11 +392,13 @@ export function ResumeCareerWorkspace({
       const json = (await res.json().catch(() => ({}))) as {
         analysis?: SkillGapAnalysisRecord;
         error?: string;
+        aiWarning?: string | null;
       };
       if (!res.ok || !json.analysis) {
         setGapError(json.error ?? "Skill gap analysis failed.");
         return;
       }
+      if (json.aiWarning) setGapError(json.aiWarning);
       setGaps((prev) => [json.analysis!, ...prev]);
     } catch {
       setGapError("Network error while running skill gap analysis.");

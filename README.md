@@ -31,8 +31,10 @@ Intelligent, voice-first student development ecosystem built with **Next.js App 
    - Extended task management with priority, category, due dates, deadline flagging, filtering, sorting, and overdue highlighting.
    - Daily and 7-day schedules with overlap and duplicate prevention.
    - Live focus timer (`start`, `pause`, `resume`, `finish & save`, `reset`) recording actual elapsed seconds while the browser tab remains active.
-5. **JARVIS Phase 2 Voice Actions**
-   - Navigation across all Phase 2 modules, resume analysis, skill gap analysis, learning progress/recommendations/additions, project creation, GitHub repo listing & analysis, portfolio updates (confirmation-gated), pending tasks, upcoming deadlines, live focus session start, and productivity progress.
+5. **JARVIS Phase 2 Voice Actions & Hybrid AI Architecture**
+   - Navigation across all Phase 2 modules, resume upload/creation/analysis, skill gap analysis, learning progress/recommendations/additions, project creation, GitHub repo listing & analysis, portfolio updates (confirmation-gated), pending tasks, upcoming deadlines, live focus session start, and productivity progress.
+   - **Central AI Orchestrator (`src/lib/ai/orchestrator.ts`):** Single shared `GEMINI_API_KEY` powering two logical services — `JARVIS_AI` (high priority, reserved concurrency slot) and `STUDENT_AI` (background priority) — with shared sliding-window RPM rate limiting, in-flight deduplication, bounded retries with exponential backoff + jitter, circuit breaker, and key/PII-free telemetry (`GET /api/ai/status`).
+   - **Local-First Processing (`src/lib/jarvis/fast-path.ts`, `src/lib/ai/local-nlp.ts`):** Deterministic zero-token execution for known JARVIS commands, PDF/DOCX text extraction, local resume parsing, completeness audits, JD/resume keyword matching, skill-gap calculations, and portfolio sync. Gemini is called only when nuanced understanding or qualitative guidance is needed, and core workflows keep working honestly when Gemini is unavailable.
 
 ---
 
@@ -65,5 +67,5 @@ Intelligent, voice-first student development ecosystem built with **Next.js App 
 - Every Phase 2 table enables and forces PostgreSQL Row Level Security scoped to `auth.uid() = user_id`.
 - `public.github_oauth_tokens` has **zero client RLS policies** and is accessed exclusively by the server-only service-role client using AES-256-GCM encryption.
 - Public portfolios call `public.get_public_portfolio(slug)` and expose only explicitly approved fields when `is_public = true`.
-- Gemini API keys and OAuth secrets never enter client bundles.
+- Gemini API keys and OAuth secrets never enter client bundles; `GET /api/ai/status` requires authentication and exposes only aggregate counts/health state (no keys, prompts, or resume content).
 - JARVIS never generates or executes SQL, JavaScript, or shell commands.

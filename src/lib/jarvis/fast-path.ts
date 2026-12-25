@@ -2,11 +2,26 @@ import type { JarvisDecision } from "@/types/jarvis";
 
 /**
  * Deterministic zero-token router for unmistakable JARVIS commands.
- * Eliminates unnecessary Gemini API calls for simple navigation, dialog opening,
- * and direct read commands, reducing latency and token spend.
+ * Keeps simple navigation, dialog opening, reads, greetings, and simple task creation
+ * completely local (0 Gemini API calls, instant response, works even when Gemini is down!).
  */
 export function matchFastPathCommand(rawUtterance: string): JarvisDecision | null {
   const s = rawUtterance.trim().toLowerCase().replace(/[.!?]+$/, "");
+
+  // Greetings & help (0 Gemini tokens)
+  if (/^(?:hello|hi|hey|good morning|good afternoon|good evening)$/.test(s)) {
+    return {
+      intent: "reply",
+      spokenResponse: "Good day. How may I assist you with STUDENT 360?",
+    };
+  }
+  if (/^(?:what can you do|help|commands)$/.test(s)) {
+    return {
+      intent: "reply",
+      spokenResponse:
+        "I can open any workspace, upload or analyze your resume, check skill gaps, retrieve your profile, list GitHub repositories, manage tasks and deadlines, and start a focus session.",
+    };
+  }
 
   // Direct dialog / module open commands
   if (/^(?:please\s+)?(?:upload|import)\s+(?:my\s+|a\s+|an\s+existing\s+)?resume$/.test(s)) {
@@ -72,6 +87,15 @@ export function matchFastPathCommand(rawUtterance: string): JarvisDecision | nul
       spokenResponse: "Opening your Learning Hub.",
     };
   }
+  if (/^(?:please\s+)?(?:show|check)\s+(?:my\s+)?learning\s+progress$/.test(s)) {
+    return {
+      intent: "action",
+      action: "get_learning_progress",
+      parameters: {},
+      requiresConfirmation: false,
+      spokenResponse: "Checking your learning progress.",
+    };
+  }
   if (/^(?:please\s+)?(?:open|show|go to)\s+(?:my\s+)?projects?$/.test(s)) {
     return {
       intent: "action",
@@ -79,6 +103,15 @@ export function matchFastPathCommand(rawUtterance: string): JarvisDecision | nul
       parameters: {},
       requiresConfirmation: false,
       spokenResponse: "Opening your Projects workspace.",
+    };
+  }
+  if (/^(?:please\s+)?(?:show|list|get)\s+(?:my\s+)?github\s+repos(?:itories)?$/.test(s)) {
+    return {
+      intent: "action",
+      action: "list_github_repos",
+      parameters: {},
+      requiresConfirmation: false,
+      spokenResponse: "Checking your GitHub repositories.",
     };
   }
   if (/^(?:please\s+)?(?:open|show|go to)\s+(?:the\s+|my\s+)?dashboard$|^go\s+home$/.test(s)) {
@@ -126,6 +159,15 @@ export function matchFastPathCommand(rawUtterance: string): JarvisDecision | nul
       spokenResponse: "Starting your focus session.",
     };
   }
+  if (/^(?:show|check|what(?:'s| is))\s+(?:my\s+)?productivity\s+progress$/.test(s)) {
+    return {
+      intent: "action",
+      action: "get_productivity_progress",
+      parameters: {},
+      requiresConfirmation: false,
+      spokenResponse: "Checking your productivity progress.",
+    };
+  }
   if (/^(?:what|show)(?:'s| are)?\s+(?:my\s+)?pending\s+tasks$/.test(s)) {
     return {
       intent: "action",
@@ -151,6 +193,41 @@ export function matchFastPathCommand(rawUtterance: string): JarvisDecision | nul
       parameters: {},
       requiresConfirmation: false,
       spokenResponse: "Checking your profile details.",
+    };
+  }
+
+  // Simple deterministic task creation without ambiguity (confirmation still required!)
+  const taskMatch = rawUtterance
+    .trim()
+    .match(/^(?:please\s+)?(?:create|add)\s+(?:a\s+)?task\s+(?:to|called|titled|:)\s+(.+)$/i);
+  if (taskMatch && taskMatch[1] && taskMatch[1].trim().length >= 3) {
+    const title = taskMatch[1].trim().replace(/[.!?]+$/, "").slice(0, 180);
+    // Defer to Gemini only if a relative date needs parsing
+    if (!/\b(tomorrow|today|monday|tuesday|wednesday|thursday|friday|saturday|sunday|next week)\b/i.test(title)) {
+      return {
+        intent: "action",
+        action: "create_task",
+        parameters: { title },
+        requiresConfirmation: true,
+        confirmationPrompt: `Shall I save the task "${title}"?`,
+        spokenResponse: `Shall I save the task "${title}"?`,
+      };
+    }
+  }
+
+  // Missing-title follow-up handled locally (0 tokens)
+  if (/^(?:please\s+)?(?:create|add)\s+(?:a\s+)?task$/.test(s)) {
+    return {
+      intent: "follow_up",
+      spokenResponse: "Certainly. What would you like to call this task?",
+      followUpQuestion: "What should the task title be?",
+    };
+  }
+  if (/^(?:please\s+)?(?:create|add)\s+(?:a\s+)?(?:new\s+)?project$/.test(s)) {
+    return {
+      intent: "follow_up",
+      spokenResponse: "Certainly. What would you like to name the project?",
+      followUpQuestion: "What should the project title be?",
     };
   }
 

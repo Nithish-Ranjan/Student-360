@@ -4,6 +4,8 @@ import { z } from "zod";
 import mammoth from "mammoth";
 import { extractText, getDocumentProxy } from "unpdf";
 import { handleApiError, requireAuthenticatedUser } from "@/lib/security/auth";
+import { parseResumeTextLocally } from "@/lib/ai/local-nlp";
+import { aiTelemetry } from "@/lib/ai/telemetry";
 import {
   GeminiStructuredError,
   generateStructuredJson,
@@ -24,7 +26,6 @@ function sanitizeName(raw: string): string {
     .slice(0, 80);
 }
 
-// Null-safe helpers so Gemini returning null for optional resume fields never crashes parsing
 const safeStr = (max = 2000) =>
   z.preprocess(
     (v) => (v === null || v === undefined ? "" : String(v).trim()),
@@ -33,7 +34,13 @@ const safeStr = (max = 2000) =>
 
 const safeStrArr = (maxItems = 40, maxLen = 300) =>
   z.preprocess(
-    (v) => (Array.isArray(v) ? v.filter((x) => typeof x === "string" && x.trim().length > 0).map((x) => x.trim().slice(0, maxLen)).slice(0, maxItems) : []),
+    (v) =>
+      Array.isArray(v)
+        ? v
+            .filter((x) => typeof x === "string" && x.trim().length > 0)
+            .map((x) => x.trim().slice(0, maxLen))
+            .slice(0, maxItems)
+        : [],
     z.array(z.string())
   );
 
@@ -166,17 +173,7 @@ export async function POST(request: Request) {
     const { user, supabase } = await requireAuthenticatedUser();
     const formData = await request.formData();
 
-    const consent = formData.get("aiConsent");
-    if (consent !== "true") {
-      return NextResponse.json(
-        {
-          error:
-            "Please confirm your consent before sending extracted document text to Gemini for structured extraction.",
-        },
-        { status: 400 }
-      );
-    }
-
+    const aiConsent = formData.get("aiConsent") === "true";
     const file = formData.get("file");
     if (!(file instanceof File)) {
       return NextResponse.json({ error: "Please attach a PDF or DOCX resume file." }, { status: 400 });
@@ -185,10 +182,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "The selected file is empty." }, { status: 400 });
     }
     if (file.size > MAX_BYTES) {
-      return NextResponse.json(
-        { error: "Resume file exceeds the 5 MB upload limit." },
-        { status: 400 }
-      );
+      return NextResponse.json({ error: "Resume file exceeds the 5 MB upload limit." }, { status: 400 });
     }
 
     const lowerName = (file.name || "").toLowerCase();
@@ -210,10 +204,10 @@ export async function POST(request: Request) {
     const buffer = Buffer.from(await file.arrayBuffer());
     const fileHash = crypto.createHash("sha256").update(buffer).digest("hex");
 
-    // Duplicate prevention: detect if exact same document was already imported
+    // Duplicate check
     const { data: dupRow, error: dupErr } = await supabase
       .from("resumes")
-      .select("id, title, created_at")
+      .select("id, title")
       .eq("user_id", user.id)
       .eq("source_file_hash", fileHash)
       .maybeSingle();
@@ -221,23 +215,22 @@ export async function POST(request: Request) {
     if (!dupErr && dupRow) {
       return NextResponse.json(
         {
-          error: `This exact file was already imported as "${dupRow.title}". Open that version to edit or analyze it, or upload an updated file.`,
+          error: `This exact file was already imported as "${dupRow.title}". Open that version to edit or analyze it.`,
           duplicateResumeId: dupRow.id,
         },
         { status: 409 }
       );
     }
 
-    // 1. Extract real selectable text locally on the server
+    // 1. LOCAL TEXT EXTRACTION (0 Gemini tokens)
     let extractedText = "";
     try {
       extractedText = await extractDocumentText(buffer, effectiveMime, file.name);
-    } catch (err) {
-      console.error("[Resume Extract Error]", err instanceof Error ? err.message : "unknown");
+    } catch {
       return NextResponse.json(
         {
           error:
-            "We could not read text from this document. Export it as a standard text-based PDF or DOCX, or create your resume manually.",
+            "We could not read text from this document. Export it as a text-based PDF or DOCX, or create your resume manually.",
         },
         { status: 422 }
       );
@@ -247,14 +240,14 @@ export async function POST(request: Request) {
       return NextResponse.json(
         {
           error:
-            "No selectable text could be extracted. This looks like a scanned or image-only PDF. Built-in OCR is not available—please upload a text-based PDF/DOCX or choose Create New Resume.",
+            "No selectable text found. This looks like a scanned or image-only PDF. Built-in OCR is unavailable—please upload a text-based PDF/DOCX or choose Create New Resume.",
           scannedPdfDetected: true,
         },
         { status: 422 }
       );
     }
 
-    // 2. Preserve original document in private Supabase Storage bucket
+    // 2. Archive original file to private Supabase Storage
     const cleanFileName = sanitizeName(file.name || "resume");
     const objectPath = `${user.id}/${Date.now()}-${cleanFileName}`;
     let storedPath: string | null = null;
@@ -262,58 +255,72 @@ export async function POST(request: Request) {
 
     const { error: uploadError } = await supabase.storage
       .from("resume-documents")
-      .upload(objectPath, buffer, {
-        contentType: effectiveMime,
-        upsert: false,
-      });
+      .upload(objectPath, buffer, { contentType: effectiveMime, upsert: false });
 
     if (uploadError) {
       storageWarning =
-        "Original file archival is waiting on migration 0006_phase2_refinement_complete.sql (bucket 'resume-documents'). Extracted resume details are ready below for review.";
+        "Original file archival awaits migration 0006_phase2_refinement_complete.sql (bucket 'resume-documents'). Extracted resume details are ready below.";
     } else {
       storedPath = objectPath;
     }
 
-    // 3. Structured extraction via Gemini (compact prompt + strict token cap + anti-fabrication)
-    const truncatedText = extractedText.slice(0, 11000);
-    const { data: parsed, model } = await generateStructuredJson({
-      scope: "general",
-      maxOutputTokens: 2048,
-      temperature: 0.05,
-      systemInstruction: `Parse actual resume text into JSON strictly matching keys: suggested_title, content:{personal:{full_name,email,phone,location,linkedin_url,github_url,portfolio_url,headline},summary,education:[{id,institution,degree,field,start_date,end_date,gpa,highlights}],technical_skills:[],soft_skills:[],projects:[{id,name,role,tech_stack,url,start_date,end_date,description}],internships:[{id,organization,role,location,start_date,end_date,current,description}],work_experience:[{id,organization,role,location,start_date,end_date,current,description}],certifications:[{id,name,issuer,date,url}],achievements:[],extracurriculars:[]}, missing_fields:[], uncertain_fields:[].
-Rules:
-- Extract ONLY facts explicitly present. NEVER invent missing values.
-- Use "" for missing strings and [] for missing arrays.
-- List notable missing standard fields in missing_fields and ambiguous parses in uncertain_fields.
-- Give each list entry a short unique id (e.g. "edu-1", "proj-1", "int-1", "exp-1", "cert-1").`,
-      prompt: `File: ${file.name}\n\n${truncatedText}`,
-      schema: extractionResultSchema,
-    });
+    // 3. LOCAL DETERMINISTIC PARSING FIRST (0 Gemini tokens!)
+    const localParsed = parseResumeTextLocally(extractedText, file.name);
+    aiTelemetry.recordRequest("STUDENT_AI");
 
-    // Return draft for explicit student review — DO NOT save to public.resumes yet!
+    // Return local extraction immediately if user did NOT opt into AI consent OR local confidence is already high
+    let finalTitle = localParsed.title;
+    let finalContent = localParsed.content;
+    let finalMissing = localParsed.missing_fields;
+    let finalUncertain = localParsed.uncertain_fields;
+    let modelUsed = "local-parser";
+    let aiWarning: string | null = null;
+
+    if (aiConsent && localParsed.confidence !== "high") {
+      try {
+        const { data: enriched, model } = await generateStructuredJson({
+          scope: "general",
+          maxOutputTokens: 1600,
+          temperature: 0.05,
+          dedupKey: `parse:${fileHash}`,
+          systemInstruction: `Structure actual resume text into JSON {suggested_title,content:{personal:{full_name,email,phone,location,linkedin_url,github_url,portfolio_url,headline},summary,education:[{id,institution,degree,field,start_date,end_date,gpa,highlights}],technical_skills:[],soft_skills:[],projects:[{id,name,role,tech_stack,url,start_date,end_date,description}],internships:[{id,organization,role,location,start_date,end_date,current,description}],work_experience:[{id,organization,role,location,start_date,end_date,current,description}],certifications:[{id,name,issuer,date,url}],achievements:[],extracurriculars:[]},missing_fields:[],uncertain_fields:[]}. Extract ONLY stated facts. Use "" / [] when absent.`,
+          prompt: extractedText.slice(0, 9500),
+          schema: extractionResultSchema,
+        });
+        finalTitle = enriched.suggested_title || localParsed.title;
+        finalContent = enriched.content;
+        finalMissing = enriched.missing_fields;
+        finalUncertain = enriched.uncertain_fields;
+        modelUsed = model;
+      } catch (err) {
+        // Honest fallback: keep real local extraction instead of failing!
+        aiTelemetry.recordLocalHandled("STUDENT_AI");
+        aiWarning =
+          err instanceof GeminiStructuredError
+            ? `Gemini AI refinement unavailable (${err.userMessage}). Showing deterministic local extraction—please review fields before saving.`
+            : "Gemini AI refinement unavailable. Showing deterministic local extraction—please review fields before saving.";
+      }
+    } else {
+      aiTelemetry.recordLocalHandled("STUDENT_AI");
+    }
+
     return NextResponse.json({
       draft: {
-        title:
-          parsed.suggested_title ||
-          file.name.replace(/\.(pdf|docx)$/i, "").slice(0, 100) ||
-          "Imported Resume",
-        content: parsed.content,
-        missing_fields: parsed.missing_fields,
-        uncertain_fields: parsed.uncertain_fields,
+        title: finalTitle,
+        content: finalContent,
+        missing_fields: finalMissing,
+        uncertain_fields: finalUncertain,
         source_file_path: storedPath,
         source_file_name: file.name,
         source_file_mime: effectiveMime,
         source_file_hash: fileHash,
         extraction_status: "extracted",
-        model_used: model,
+        model_used: modelUsed,
         extracted_char_count: extractedText.length,
-        storage_warning: storageWarning,
+        storage_warning: storageWarning ?? aiWarning,
       },
     });
   } catch (error) {
-    if (error instanceof GeminiStructuredError) {
-      return NextResponse.json({ error: error.userMessage }, { status: error.status });
-    }
     return handleApiError(error);
   }
 }

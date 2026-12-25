@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { handleApiError, requireAuthenticatedUser } from "@/lib/security/auth";
+import { auditResumeLocally } from "@/lib/ai/local-nlp";
+import { aiTelemetry } from "@/lib/ai/telemetry";
 import {
   computeAnalysisInputHash,
   GeminiStructuredError,
@@ -12,22 +14,18 @@ import type { ResumeContent } from "@/types/phase2";
 const uuidSchema = z.string().uuid();
 
 const safeArr = z.preprocess(
-  (v) => (Array.isArray(v) ? v.filter((x) => typeof x === "string" && x.trim().length > 0).map((x) => x.trim()) : []),
+  (v) =>
+    Array.isArray(v)
+      ? v.filter((x) => typeof x === "string" && x.trim().length > 0).map((x) => x.trim())
+      : [],
   z.array(z.string())
 );
 
-const resumeAnalysisSchema = z.object({
-  overall_score: z.coerce.number().int().min(0).max(100),
-  summary: z.string().trim().min(5).max(1200),
-  clarity_notes: z.preprocess((v) => v ?? "", z.string().trim().max(800)),
-  structure_notes: z.preprocess((v) => v ?? "", z.string().trim().max(800)),
-  completeness_notes: z.preprocess((v) => v ?? "", z.string().trim().max(800)),
-  relevance_notes: z.preprocess((v) => v ?? "", z.string().trim().max(800)),
-  formatting_feedback: z.preprocess((v) => v ?? "", z.string().trim().max(800)),
-  content_feedback: z.preprocess((v) => v ?? "", z.string().trim().max(800)),
-  strengths: safeArr,
+const qualitativeSchema = z.object({
+  summary: z.string().trim().min(5).max(900),
+  formatting_feedback: z.preprocess((v) => v ?? "", z.string().trim().max(500)),
+  content_feedback: z.preprocess((v) => v ?? "", z.string().trim().max(500)),
   weaknesses: safeArr,
-  missing_info: safeArr,
   recommendations: safeArr,
 });
 
@@ -55,19 +53,17 @@ export async function POST(
       return NextResponse.json({ error: "Resume not found." }, { status: 404 });
     }
 
-    const plainText = resumeContentToPlainText(resume.content as ResumeContent);
+    const content = resume.content as ResumeContent;
+    const plainText = resumeContentToPlainText(content);
     if (plainText.length < 25) {
       return NextResponse.json(
-        {
-          error:
-            "Add more details (education, skills, projects, or summary) before running resume analysis.",
-        },
+        { error: "Add more resume details before running analysis." },
         { status: 400 }
       );
     }
 
-    // Token-saving cache: return existing analysis if resume content hasn't changed
-    const inputHash = computeAnalysisInputHash(["resume_analysis", resume.id, plainText]);
+    // 1. CACHE HIT CHECK (0 Gemini tokens!)
+    const inputHash = computeAnalysisInputHash(["resume_analysis_v2", resume.id, plainText]);
     if (!forceRefresh) {
       const { data: cached, error: cacheErr } = await supabase
         .from("resume_analyses")
@@ -79,86 +75,111 @@ export async function POST(
         .limit(1)
         .maybeSingle();
       if (!cacheErr && cached) {
+        aiTelemetry.recordRequest("STUDENT_AI");
+        aiTelemetry.recordCacheHit("STUDENT_AI");
         return NextResponse.json({ analysis: cached, verified: true, cached: true });
       }
     }
 
-    const { data: analysis, model } = await generateStructuredJson({
-      scope: "general",
-      maxOutputTokens: 1100,
-      temperature: 0.15,
-      systemInstruction: `Evaluate ONLY the student's actual resume text below. Never invent qualifications or fake praise.
-Return concise JSON: {overall_score:0-100, summary, clarity_notes, structure_notes, completeness_notes, relevance_notes, formatting_feedback, content_feedback, strengths:[], weaknesses:[], missing_info:[], recommendations:[]}.`,
-      prompt: `Title: ${resume.title}\n\n${plainText.slice(0, 9000)}`,
-      schema: resumeAnalysisSchema,
-    });
+    // 2. DETERMINISTIC LOCAL AUDIT FIRST (always runs, 0 tokens!)
+    const localAudit = auditResumeLocally(content);
+    let summary = localAudit.summary;
+    let formatting_feedback = localAudit.formatting_feedback;
+    let content_feedback = localAudit.content_feedback;
+    let weaknesses = localAudit.weaknesses;
+    let recommendations = localAudit.recommendations;
+    let modelUsed = "local-deterministic";
+    let aiUnavailableNote: string | null = null;
+
+    // 3. OPTIONAL COMPACT GEMINI QUALITATIVE ENRICHMENT (background priority)
+    try {
+      const { data: aiNotes, model } = await generateStructuredJson({
+        scope: "general",
+        maxOutputTokens: 600,
+        temperature: 0.15,
+        dedupKey: `analyze:${inputHash}`,
+        systemInstruction: `Provide concise qualitative feedback ONLY on the provided resume snapshot and local audit score (${localAudit.overall_score}/100). Never invent qualifications.
+JSON: {summary, formatting_feedback, content_feedback, weaknesses:[], recommendations:[]}.`,
+        prompt: `Missing: ${localAudit.missing_info.join(", ") || "none"}\n\n${plainText.slice(0, 5500)}`,
+        schema: qualitativeSchema,
+      });
+      summary = aiNotes.summary;
+      formatting_feedback = aiNotes.formatting_feedback || formatting_feedback;
+      content_feedback = aiNotes.content_feedback || content_feedback;
+      if (aiNotes.weaknesses.length > 0) weaknesses = Array.from(new Set([...weaknesses, ...aiNotes.weaknesses]));
+      if (aiNotes.recommendations.length > 0) recommendations = aiNotes.recommendations;
+      modelUsed = model;
+    } catch (err) {
+      aiTelemetry.recordLocalHandled("STUDENT_AI");
+      aiUnavailableNote =
+        err instanceof GeminiStructuredError
+          ? err.userMessage
+          : "Gemini is temporarily unavailable; showing deterministic local audit results.";
+    }
 
     let { data: saved, error: saveError } = await supabase
       .from("resume_analyses")
       .insert({
         user_id: user.id,
         resume_id: resume.id,
-        overall_score: analysis.overall_score,
-        summary: analysis.summary,
-        clarity_notes: analysis.clarity_notes,
-        structure_notes: analysis.structure_notes,
-        completeness_notes: analysis.completeness_notes,
-        relevance_notes: analysis.relevance_notes,
-        formatting_feedback: analysis.formatting_feedback,
-        content_feedback: analysis.content_feedback,
-        strengths: analysis.strengths,
-        weaknesses: analysis.weaknesses,
-        missing_info: analysis.missing_info,
-        recommendations: analysis.recommendations,
+        overall_score: localAudit.overall_score,
+        summary,
+        clarity_notes: localAudit.clarity_notes,
+        structure_notes: localAudit.structure_notes,
+        completeness_notes: localAudit.completeness_notes,
+        relevance_notes: localAudit.relevance_notes,
+        formatting_feedback,
+        content_feedback,
+        strengths: localAudit.strengths,
+        weaknesses,
+        missing_info: localAudit.missing_info,
+        recommendations,
         input_hash: inputHash,
-        model_used: model,
+        model_used: modelUsed,
       })
       .select("*")
       .single();
 
-    // Graceful fallback if migration 0006 extra columns haven't been run yet
     if (saveError && (saveError.code === "PGRST204" || saveError.message.toLowerCase().includes("column"))) {
       const retry = await supabase
         .from("resume_analyses")
         .insert({
           user_id: user.id,
           resume_id: resume.id,
-          overall_score: analysis.overall_score,
-          summary: analysis.summary,
-          clarity_notes: analysis.clarity_notes,
-          structure_notes: analysis.structure_notes,
-          completeness_notes: analysis.completeness_notes,
-          relevance_notes: analysis.relevance_notes,
-          strengths: analysis.strengths,
-          missing_info: analysis.missing_info,
-          recommendations: analysis.recommendations,
-          model_used: model,
+          overall_score: localAudit.overall_score,
+          summary,
+          clarity_notes: localAudit.clarity_notes,
+          structure_notes: localAudit.structure_notes,
+          completeness_notes: localAudit.completeness_notes,
+          relevance_notes: localAudit.relevance_notes,
+          strengths: localAudit.strengths,
+          missing_info: localAudit.missing_info,
+          recommendations,
+          model_used: modelUsed,
         })
         .select("*")
         .single();
       saved = retry.data
-        ? {
-            ...retry.data,
-            weaknesses: analysis.weaknesses,
-            formatting_feedback: analysis.formatting_feedback,
-            content_feedback: analysis.content_feedback,
-          }
+        ? { ...retry.data, weaknesses, formatting_feedback, content_feedback }
         : null;
       saveError = retry.error;
     }
 
     if (saveError || !saved) {
       return NextResponse.json(
-        { error: "Analysis completed but could not be saved to Supabase." },
+        { error: "Analysis could not be saved to Supabase." },
         { status: 500 }
       );
     }
 
-    return NextResponse.json({ analysis: saved, verified: true, cached: false });
+    return NextResponse.json({
+      analysis: saved,
+      verified: true,
+      cached: false,
+      mode: modelUsed === "local-deterministic" ? "local" : "hybrid",
+      aiWarning: aiUnavailableNote,
+    });
   } catch (error) {
-    if (error instanceof GeminiStructuredError) {
-      return NextResponse.json({ error: error.userMessage }, { status: error.status });
-    }
     return handleApiError(error);
   }
 }

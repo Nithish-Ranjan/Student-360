@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { handleApiError, requireAuthenticatedUser } from "@/lib/security/auth";
 import { ensureStudentProfileRow } from "@/lib/security/profile";
+import { matchJobLocally } from "@/lib/ai/local-nlp";
+import { aiTelemetry } from "@/lib/ai/telemetry";
 import {
   computeAnalysisInputHash,
   GeminiStructuredError,
@@ -12,18 +14,16 @@ import { resumeContentToPlainText } from "@/features/career/resume-helpers";
 import type { ResumeContent } from "@/types/phase2";
 
 const safeArr = z.preprocess(
-  (v) => (Array.isArray(v) ? v.filter((x) => typeof x === "string" && x.trim().length > 0).map((x) => x.trim()) : []),
+  (v) =>
+    Array.isArray(v)
+      ? v.filter((x) => typeof x === "string" && x.trim().length > 0).map((x) => x.trim())
+      : [],
   z.array(z.string())
 );
 
-const jobMatchResultSchema = z.object({
-  match_score: z.coerce.number().int().min(0).max(100),
-  explanation: z.string().trim().min(5).max(1200),
-  qualification_match: z.preprocess((v) => v ?? "", z.string().trim().max(700)),
-  matching_skills: safeArr,
-  missing_skills: safeArr,
-  relevant_experience: safeArr,
-  improvement_areas: safeArr,
+const enrichmentSchema = z.object({
+  explanation: z.string().trim().min(5).max(800),
+  qualification_match: z.preprocess((v) => v ?? "", z.string().trim().max(400)),
   recommendations: safeArr,
 });
 
@@ -40,13 +40,15 @@ export async function POST(request: Request) {
     const parsed = jobMatchRequestSchema.safeParse(rawBody);
     if (!parsed.success) {
       return NextResponse.json(
-        { error: parsed.error.issues[0]?.message ?? "Please provide a complete job description (at least 20 characters)." },
+        { error: parsed.error.issues[0]?.message ?? "Please provide a job description (at least 20 characters)." },
         { status: 400 }
       );
     }
 
     let resumeId: string | null = null;
+    let resumeContent: ResumeContent | null = null;
     let resumeText = "";
+
     if (parsed.data.resume_id) {
       const { data: resume } = await supabase
         .from("resumes")
@@ -58,7 +60,8 @@ export async function POST(request: Request) {
         return NextResponse.json({ error: "Selected resume not found." }, { status: 404 });
       }
       resumeId = resume.id;
-      resumeText = resumeContentToPlainText(resume.content as ResumeContent);
+      resumeContent = resume.content as ResumeContent;
+      resumeText = resumeContentToPlainText(resumeContent);
     } else {
       const { data: primary } = await supabase
         .from("resumes")
@@ -70,23 +73,24 @@ export async function POST(request: Request) {
         .maybeSingle();
       if (primary) {
         resumeId = primary.id;
-        resumeText = resumeContentToPlainText(primary.content as ResumeContent);
+        resumeContent = primary.content as ResumeContent;
+        resumeText = resumeContentToPlainText(resumeContent);
       }
     }
 
     const ensured = await ensureStudentProfileRow(supabase, user);
-    const profileSkills = (ensured.profile?.skills ?? []).join(", ");
+    const profileSkills = ensured.profile?.skills ?? [];
 
     if (resumeText.length < 20 && profileSkills.length === 0) {
       return NextResponse.json(
-        { error: "Create or upload a resume (or add profile skills) before matching a job description." },
+        { error: "Upload/create a resume or add profile skills before matching a job description." },
         { status: 400 }
       );
     }
 
-    // Token-saving cache: return cached match if resume + JD are identical
+    // 1. CACHE CHECK (0 Gemini tokens!)
     const inputHash = computeAnalysisInputHash([
-      "job_match",
+      "job_match_v2",
       resumeId,
       resumeText,
       parsed.data.job_description,
@@ -100,18 +104,41 @@ export async function POST(request: Request) {
       .limit(1)
       .maybeSingle();
     if (!cacheErr && cached) {
+      aiTelemetry.recordRequest("STUDENT_AI");
+      aiTelemetry.recordCacheHit("STUDENT_AI");
       return NextResponse.json({ match: cached, verified: true, cached: true });
     }
 
-    const { data: match, model } = await generateStructuredJson({
-      scope: "general",
-      maxOutputTokens: 1100,
-      temperature: 0.1,
-      systemInstruction: `Compare ONLY the student's actual resume/profile against the supplied job description. Never invent skills or experience.
-Return concise JSON: {match_score:0-100, explanation, qualification_match, matching_skills:[], missing_skills:[], relevant_experience:[], improvement_areas:[], recommendations:[]}.`,
-      prompt: `Role: ${parsed.data.job_title ?? "Not given"} | Company: ${parsed.data.company_name ?? "Not given"}\n\nJD:\n${parsed.data.job_description.slice(0, 7000)}\n\nResume:\n${resumeText.slice(0, 6000) || "(none)"}\nProfile Skills: ${profileSkills || "(none)"}`,
-      schema: jobMatchResultSchema,
-    });
+    // 2. DETERMINISTIC LOCAL MATCH FIRST (exact score, matching & missing skills!)
+    const localMatch = matchJobLocally(resumeContent, profileSkills, parsed.data.job_description);
+    let explanation = localMatch.explanation;
+    let qualification_match = localMatch.qualification_match;
+    let recommendations = localMatch.recommendations;
+    let modelUsed = "local-deterministic";
+    let aiWarning: string | null = null;
+
+    // 3. OPTIONAL COMPACT GEMINI EXPLANATION ONLY (minimal tokens!)
+    try {
+      const { data: enriched, model } = await generateStructuredJson({
+        scope: "general",
+        maxOutputTokens: 450,
+        temperature: 0.1,
+        dedupKey: `match:${inputHash}`,
+        systemInstruction: `Explain a deterministic job-match result honestly without inventing skills. Return JSON: {explanation, qualification_match, recommendations:[]}.`,
+        prompt: `Role: ${parsed.data.job_title ?? "N/A"}\nScore: ${localMatch.match_score}%\nMatched: ${localMatch.matching_skills.join(", ") || "none"}\nMissing: ${localMatch.missing_skills.join(", ") || "none"}\nExperience: ${localMatch.relevant_experience.join(", ") || "none"}`,
+        schema: enrichmentSchema,
+      });
+      explanation = enriched.explanation;
+      qualification_match = enriched.qualification_match || qualification_match;
+      if (enriched.recommendations.length > 0) recommendations = enriched.recommendations;
+      modelUsed = model;
+    } catch (err) {
+      aiTelemetry.recordLocalHandled("STUDENT_AI");
+      aiWarning =
+        err instanceof GeminiStructuredError
+          ? err.userMessage
+          : "Gemini unavailable; showing deterministic keyword match results.";
+    }
 
     let { data: saved, error: saveError } = await supabase
       .from("job_matches")
@@ -121,16 +148,16 @@ Return concise JSON: {match_score:0-100, explanation, qualification_match, match
         job_title: parsed.data.job_title ?? null,
         company_name: parsed.data.company_name ?? null,
         job_description: parsed.data.job_description,
-        match_score: match.match_score,
-        explanation: match.explanation,
-        qualification_match: match.qualification_match,
-        matching_skills: match.matching_skills,
-        missing_skills: match.missing_skills,
-        relevant_experience: match.relevant_experience,
-        improvement_areas: match.improvement_areas,
-        recommendations: match.recommendations,
+        match_score: localMatch.match_score,
+        explanation,
+        qualification_match,
+        matching_skills: localMatch.matching_skills,
+        missing_skills: localMatch.missing_skills,
+        relevant_experience: localMatch.relevant_experience,
+        improvement_areas: localMatch.improvement_areas,
+        recommendations,
         input_hash: inputHash,
-        model_used: model,
+        model_used: modelUsed,
       })
       .select("*")
       .single();
@@ -144,38 +171,34 @@ Return concise JSON: {match_score:0-100, explanation, qualification_match, match
           job_title: parsed.data.job_title ?? null,
           company_name: parsed.data.company_name ?? null,
           job_description: parsed.data.job_description,
-          match_score: match.match_score,
-          explanation: match.explanation,
-          matching_skills: match.matching_skills,
-          missing_skills: match.missing_skills,
-          relevant_experience: match.relevant_experience,
-          recommendations: match.recommendations,
-          model_used: model,
+          match_score: localMatch.match_score,
+          explanation,
+          matching_skills: localMatch.matching_skills,
+          missing_skills: localMatch.missing_skills,
+          relevant_experience: localMatch.relevant_experience,
+          recommendations,
+          model_used: modelUsed,
         })
         .select("*")
         .single();
       saved = retry.data
-        ? {
-            ...retry.data,
-            qualification_match: match.qualification_match,
-            improvement_areas: match.improvement_areas,
-          }
+        ? { ...retry.data, qualification_match, improvement_areas: localMatch.improvement_areas }
         : null;
       saveError = retry.error;
     }
 
     if (saveError || !saved) {
-      return NextResponse.json(
-        { error: "Match completed but could not be saved." },
-        { status: 500 }
-      );
+      return NextResponse.json({ error: "Match could not be saved." }, { status: 500 });
     }
 
-    return NextResponse.json({ match: saved, verified: true, cached: false });
+    return NextResponse.json({
+      match: saved,
+      verified: true,
+      cached: false,
+      mode: modelUsed === "local-deterministic" ? "local" : "hybrid",
+      aiWarning,
+    });
   } catch (error) {
-    if (error instanceof GeminiStructuredError) {
-      return NextResponse.json({ error: error.userMessage }, { status: error.status });
-    }
     return handleApiError(error);
   }
 }
