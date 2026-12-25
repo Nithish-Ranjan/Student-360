@@ -18,6 +18,12 @@ function normalizeUtterance(raw: string): string {
 
 export function matchFastPathCommand(rawUtterance: string): JarvisDecision | null {
   const s = normalizeUtterance(rawUtterance);
+  const rawStripped = rawUtterance
+    .trim()
+    .replace(/^(?:(?:hey|hi|ok|okay|yo|hello)\s+)?jarv(?:is|es|us|s)[,:\s]+/i, "")
+    .replace(/^(?:please\s+|can you\s+|could you\s+|would you\s+|i want to\s+|i'd like to\s+)/i, "")
+    .replace(/[.!?]+$/g, "")
+    .trim();
 
   // Greetings & help (0 Gemini tokens)
   if (/^(?:hello|hi|hey|good morning|good afternoon|good evening)$/.test(s)) {
@@ -236,13 +242,109 @@ export function matchFastPathCommand(rawUtterance: string): JarvisDecision | nul
     };
   }
 
+  // --- Phase 3 deterministic zero-token commands ---
+  if (
+    /^(?:show|check|find|list)\s+(?:the\s+)?scholarships?\s+(?:i(?:'m| am)\s+)?eligible\s+for$/.test(s) ||
+    /^(?:check|show)\s+(?:my\s+)?scholarship\s+eligibility$/.test(s)
+  ) {
+    return {
+      intent: "action",
+      action: "get_eligible_scholarships",
+      parameters: {},
+      requiresConfirmation: false,
+      spokenResponse: "Checking scholarships against your verified profile.",
+    };
+  }
+  if (
+    /^(?:find|show|open|go to|take me to|track|view)\s+(?:my\s+|the\s+)?scholarships?(?:\s+application|\s+schemes?|\s+tracker)?$/.test(s) ||
+    /^find\s+scholarships?\s+for\s+me$/.test(s)
+  ) {
+    return {
+      intent: "action",
+      action: "navigate_scholarships",
+      parameters: {},
+      requiresConfirmation: false,
+      spokenResponse: "Opening Scholarships and Government Schemes.",
+    };
+  }
+  if (/^(?:open|show|go to|take me to)\s+(?:my\s+)?saved\s+opportunities$/.test(s)) {
+    return {
+      intent: "action",
+      action: "find_matching_opportunities",
+      parameters: { tab: "saved" },
+      requiresConfirmation: false,
+      spokenResponse: "Opening your saved opportunities.",
+    };
+  }
+  if (/^(?:find|show)\s+(?:upcoming\s+)?hackathons?$/.test(s)) {
+    return {
+      intent: "action",
+      action: "find_matching_opportunities",
+      parameters: { opportunity_type: "hackathon" },
+      requiresConfirmation: false,
+      spokenResponse: "Opening hackathon listings.",
+    };
+  }
+  if (/^(?:find|show)\s+internships?(?:\s+matching\s+my\s+skills)?$/.test(s)) {
+    return {
+      intent: "action",
+      action: "find_matching_opportunities",
+      parameters: { opportunity_type: "internship" },
+      requiresConfirmation: false,
+      spokenResponse: "Opening internship listings.",
+    };
+  }
+  if (/^(?:open|show|go to|take me to|switch to)\s+(?:the\s+|my\s+)?opportunities$/.test(s)) {
+    return {
+      intent: "action",
+      action: "navigate_opportunities",
+      parameters: {},
+      requiresConfirmation: false,
+      spokenResponse: "Opening Opportunities.",
+    };
+  }
+  const researchMatch = rawStripped.match(
+    /^(?:find|search(?:\s+for)?)\s+(?:research\s+)?papers?\s+(?:about|on|for)\s+(.+)$/i
+  );
+  if (researchMatch && researchMatch[1] && researchMatch[1].trim().length >= 2) {
+    const topic = researchMatch[1].trim().slice(0, 120);
+    return {
+      intent: "action",
+      action: "search_research_papers",
+      parameters: { query: topic },
+      requiresConfirmation: false,
+      spokenResponse: `Searching scholarly papers about ${topic}.`,
+    };
+  }
+  if (/^(?:open|show|go to|take me to|switch to)\s+(?:the\s+|my\s+)?research(?:\s+workspace|\s+and\s+innovation)?$/.test(s)) {
+    return {
+      intent: "action",
+      action: "navigate_research",
+      parameters: {},
+      requiresConfirmation: false,
+      spokenResponse: "Opening your Research workspace.",
+    };
+  }
+  if (/^(?:show|check|what(?:'s| are))\s+(?:my\s+)?(?:university|higher\s+education|higher\s+ed)\s+(?:application\s+)?deadlines?$/.test(s)) {
+    return {
+      intent: "action",
+      action: "get_higher_ed_deadlines",
+      parameters: {},
+      requiresConfirmation: false,
+      spokenResponse: "Checking your Higher Education eligibility and deadlines.",
+    };
+  }
+  if (/^(?:open|show|go to|take me to|switch to)\s+(?:the\s+|my\s+)?higher\s+(?:education|ed)$/.test(s)) {
+    return {
+      intent: "action",
+      action: "open_higher_education",
+      parameters: {},
+      requiresConfirmation: false,
+      spokenResponse: "Checking your final-year eligibility for Higher Education.",
+    };
+  }
+
   // Simple deterministic task creation without ambiguity (preserves original casing; confirmation still required!)
-  const rawStripped = rawUtterance
-    .trim()
-    .replace(/^(?:(?:hey|hi|ok|okay|yo|hello)\s+)?jarv(?:is|es|us|s)[,:\s]+/i, "")
-    .replace(/^(?:please\s+|can you\s+|could you\s+|would you\s+|i want to\s+|i'd like to\s+)/i, "")
-    .replace(/[.!?]+$/g, "")
-    .trim();
   const taskMatch = rawStripped.match(/^(?:create|add)\s+(?:a\s+)?task\s+(?:to|called|titled|:)\s+(.+)$/i);
   if (taskMatch && taskMatch[1] && taskMatch[1].trim().length >= 3) {
     const title = taskMatch[1].trim().slice(0, 180);

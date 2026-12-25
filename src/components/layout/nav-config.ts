@@ -6,6 +6,7 @@ export interface NavItem {
   iconKey:
     | "dashboard"
     | "scholarships"
+    | "opportunities"
     | "career"
     | "projects"
     | "learning"
@@ -28,12 +29,20 @@ export const SIDEBAR_NAV_ITEMS: NavItem[] = [
     description: "Your personal academic overview and profile summary.",
   },
   {
-    label: "Scholarships & Opportunities",
+    label: "Scholarships",
     href: "/modules/scholarships",
     iconKey: "scholarships",
     phase: 3,
-    implemented: false,
-    description: "Curated scholarships, fellowships, and grant deadlines matched to your degree.",
+    implemented: true,
+    description: "Official government and foundation scholarships evaluated against your verified profile.",
+  },
+  {
+    label: "Opportunities",
+    href: "/modules/opportunities",
+    iconKey: "opportunities",
+    phase: 3,
+    implemented: true,
+    description: "Internships, jobs, hackathons, competitions, and student programmes with transparent matching.",
   },
   {
     label: "Resume & Career",
@@ -64,16 +73,16 @@ export const SIDEBAR_NAV_ITEMS: NavItem[] = [
     href: "/modules/research",
     iconKey: "research",
     phase: 3,
-    implemented: false,
-    description: "Literature notes, publication drafts, and faculty collaboration logs.",
+    implemented: true,
+    description: "Live scholarly search (OpenAlex, Crossref, arXiv), reading list, notes, and AI abstract explanations.",
   },
   {
     label: "Higher Education",
     href: "/modules/higher-education",
     iconKey: "higher-ed",
     phase: 3,
-    implemented: false,
-    description: "Eligibility tracking and graduate programme planning built on your academic timeline.",
+    implemented: true,
+    description: "Final-year gated postgraduate planning, entrance exams, and application tracking.",
   },
   {
     label: "Productivity",

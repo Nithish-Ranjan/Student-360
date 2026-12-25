@@ -10,6 +10,10 @@ import {
 import { resumeContentToPlainText } from "@/features/career/resume-helpers";
 import { auditResumeLocally, computeSkillGapLocally } from "@/lib/ai/local-nlp";
 import {
+  checkHigherEducationEligibility,
+  evaluateScholarshipEligibility,
+} from "@/lib/phase3/eligibility";
+import {
   GeminiStructuredError,
   generateStructuredJson,
 } from "@/lib/gemini/structured";
@@ -1066,6 +1070,213 @@ export const JARVIS_ACTION_REGISTRY: Record<JarvisActionName, RegisteredJarvisAc
         spokenSummary: `You have completed ${done} tasks with ${open} remaining, and recorded ${focusMins} minutes of focused work.`,
         verified: true,
         navigateTo: "/modules/productivity?tab=focus",
+      };
+    },
+  },
+
+  // --- Phase 3: Scholarships, Opportunities, Research & Higher Education ---
+  navigate_scholarships: makeNavAction(
+    "navigate_scholarships",
+    "Navigate to Scholarships & Government Schemes discovery and tracker.",
+    "/modules/scholarships",
+    "Opening Scholarships and Government Schemes."
+  ),
+
+  get_eligible_scholarships: {
+    name: "get_eligible_scholarships",
+    description: "Check which saved official scholarships match the student's verified profile criteria.",
+    inputSchema: emptySchema,
+    requiresAuth: true,
+    requiresConfirmation: false,
+    async execute(_params, ctx) {
+      const [ensured, schRes] = await Promise.all([
+        ensureStudentProfileRow(ctx.supabase, {
+          id: ctx.userId,
+          email: ctx.userEmail,
+          user_metadata: ctx.userMetadata ?? {},
+        }),
+        ctx.supabase
+          .from("scholarships")
+          .select("name, study_level, eligible_degrees, eligible_departments, eligible_years, requires_income_check, requires_category_check, min_gpa_percent")
+          .or(`user_id.is.null,user_id.eq.${ctx.userId}`)
+          .limit(30),
+      ]);
+      if (schRes.error || !ensured.profile) {
+        return {
+          success: false,
+          action: "get_eligible_scholarships",
+          spokenSummary: "I could not read scholarships right now. Ensure Phase 3 migration 0007 is applied.",
+          verified: false,
+        };
+      }
+      const rows = schRes.data ?? [];
+      const eligible = rows.filter(
+        (s) => evaluateScholarshipEligibility(ensured.profile!, s).status === "eligible"
+      );
+      const potential = rows.filter(
+        (s) => evaluateScholarshipEligibility(ensured.profile!, s).status === "potentially_eligible"
+      );
+      return {
+        success: true,
+        action: "get_eligible_scholarships",
+        spokenSummary: `I found ${eligible.length} scholarship${eligible.length === 1 ? "" : "s"} meeting your listed profile criteria and ${potential.length} potentially eligible requiring verification on official portals.`,
+        verified: true,
+        navigateTo: "/modules/scholarships",
+      };
+    },
+  },
+
+  navigate_opportunities: makeNavAction(
+    "navigate_opportunities",
+    "Navigate to the Opportunities workspace (internships, jobs, hackathons, competitions).",
+    "/modules/opportunities",
+    "Opening Opportunities."
+  ),
+
+  find_matching_opportunities: {
+    name: "find_matching_opportunities",
+    description: "Open Opportunities filtered optionally by type (internship, hackathon, job, competition).",
+    inputSchema: z.object({
+      opportunity_type: z
+        .enum(["internship", "job", "hackathon", "fellowship", "competition", "student_programme", "industry_challenge"])
+        .optional(),
+      tab: z.enum(["discover", "saved"]).optional(),
+    }),
+    requiresAuth: true,
+    requiresConfirmation: false,
+    async execute(rawParams) {
+      const p = rawParams as { opportunity_type?: string; tab?: string };
+      const qs = new URLSearchParams();
+      if (p.opportunity_type) qs.set("type", p.opportunity_type);
+      if (p.tab) qs.set("tab", p.tab);
+      const dest = qs.toString() ? `/modules/opportunities?${qs.toString()}` : "/modules/opportunities";
+      return {
+        success: true,
+        action: "find_matching_opportunities",
+        spokenSummary: p.tab === "saved"
+          ? "Opening your saved opportunities tracker."
+          : p.opportunity_type
+          ? `Opening ${p.opportunity_type.replaceAll("_", " ")} listings.`
+          : "Opening Opportunities matched against your profile and resume skills.",
+        verified: true,
+        navigateTo: dest,
+      };
+    },
+  },
+
+  navigate_research: makeNavAction(
+    "navigate_research",
+    "Navigate to the Research & Innovation workspace.",
+    "/modules/research",
+    "Opening your Research workspace."
+  ),
+
+  search_research_papers: {
+    name: "search_research_papers",
+    description: "Open Research & Innovation pre-filled with a topic query for OpenAlex, Crossref, and arXiv.",
+    inputSchema: z.object({
+      query: z.string().trim().min(2).max(160),
+    }),
+    requiresAuth: true,
+    requiresConfirmation: false,
+    async execute(rawParams) {
+      const { query } = rawParams as { query: string };
+      return {
+        success: true,
+        action: "search_research_papers",
+        spokenSummary: `Opening scholarly search for ${query}.`,
+        verified: true,
+        navigateTo: `/modules/research?q=${encodeURIComponent(query)}`,
+      };
+    },
+  },
+
+  open_higher_education: {
+    name: "open_higher_education",
+    description: "Open Higher Education ONLY if the authenticated student is verified in their final academic year.",
+    inputSchema: emptySchema,
+    requiresAuth: true,
+    requiresConfirmation: false,
+    async execute(_params, ctx) {
+      const ensured = await ensureStudentProfileRow(ctx.supabase, {
+        id: ctx.userId,
+        email: ctx.userEmail,
+        user_metadata: ctx.userMetadata ?? {},
+      });
+      const elig = checkHigherEducationEligibility(ensured.profile);
+      if (!elig.unlocked) {
+        return {
+          success: false,
+          action: "open_higher_education",
+          spokenSummary: `Higher Education is currently locked. ${elig.reason}`,
+          verified: true,
+          navigateTo: "/modules/higher-education",
+        };
+      }
+      return {
+        success: true,
+        action: "open_higher_education",
+        spokenSummary: `Opening Higher Education. Verified final-year access granted for Year ${elig.currentAcademicYear} of ${elig.courseDurationYears}.`,
+        verified: true,
+        navigateTo: "/modules/higher-education",
+      };
+    },
+  },
+
+  get_higher_ed_deadlines: {
+    name: "get_higher_ed_deadlines",
+    description: "Report tracked Higher Education application deadlines (strictly final-year gated).",
+    inputSchema: emptySchema,
+    requiresAuth: true,
+    requiresConfirmation: false,
+    async execute(_params, ctx) {
+      const ensured = await ensureStudentProfileRow(ctx.supabase, {
+        id: ctx.userId,
+        email: ctx.userEmail,
+        user_metadata: ctx.userMetadata ?? {},
+      });
+      const elig = checkHigherEducationEligibility(ensured.profile);
+      if (!elig.unlocked) {
+        return {
+          success: false,
+          action: "get_higher_ed_deadlines",
+          spokenSummary: `Higher Education is locked. ${elig.reason}`,
+          verified: true,
+        };
+      }
+      const { data, error } = await ctx.supabase
+        .from("higher_ed_applications")
+        .select("deadline_date, status, program:higher_ed_programs(name)")
+        .eq("user_id", ctx.userId)
+        .not("deadline_date", "is", null)
+        .order("deadline_date", { ascending: true })
+        .limit(5);
+      if (error) {
+        return {
+          success: false,
+          action: "get_higher_ed_deadlines",
+          spokenSummary: "I could not read your Higher Education deadlines right now.",
+          verified: false,
+        };
+      }
+      const rows = data ?? [];
+      if (rows.length === 0) {
+        return {
+          success: true,
+          action: "get_higher_ed_deadlines",
+          spokenSummary: "You have no dated university or entrance exam deadlines saved yet.",
+          verified: true,
+          navigateTo: "/modules/higher-education",
+        };
+      }
+      const next = rows[0] as { deadline_date: string; program?: { name?: string } | { name?: string }[] | null };
+      const progName = Array.isArray(next.program) ? next.program[0]?.name : next.program?.name;
+      return {
+        success: true,
+        action: "get_higher_ed_deadlines",
+        spokenSummary: `You have ${rows.length} dated Higher Education deadline${rows.length === 1 ? "" : "s"}. Next is ${progName ?? "your saved programme"} on ${next.deadline_date}.`,
+        verified: true,
+        navigateTo: "/modules/higher-education",
       };
     },
   },

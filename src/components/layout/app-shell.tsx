@@ -8,6 +8,7 @@ import {
   BookOpen,
   Briefcase,
   CheckSquare,
+  Compass,
   FlaskConical,
   FolderKanban,
   GraduationCap,
@@ -28,6 +29,7 @@ import { cn, getInitials } from "@/utils/cn";
 const ICON_MAP: Record<NavItem["iconKey"], React.ComponentType<{ className?: string }>> = {
   dashboard: LayoutDashboard,
   scholarships: Award,
+  opportunities: Compass,
   career: Briefcase,
   projects: FolderKanban,
   learning: BookOpen,

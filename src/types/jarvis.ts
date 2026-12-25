@@ -51,6 +51,15 @@ export const JARVIS_ACTION_NAMES = [
   "get_upcoming_deadlines",
   "start_focus_session",
   "get_productivity_progress",
+  // Phase 3 Scholarships, Opportunities, Research & Higher Education
+  "navigate_scholarships",
+  "get_eligible_scholarships",
+  "navigate_opportunities",
+  "find_matching_opportunities",
+  "navigate_research",
+  "search_research_papers",
+  "open_higher_education",
+  "get_higher_ed_deadlines",
 ] as const;
 
 export type JarvisActionName = (typeof JARVIS_ACTION_NAMES)[number];
