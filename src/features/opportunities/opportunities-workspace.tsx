@@ -28,6 +28,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input, Select, Textarea } from "@/components/ui/input";
 import { Alert, EmptyState } from "@/components/ui/alert";
+import { getRecordProvenanceDisplay } from "@/lib/phase3/provenance";
 import { parseCommaList } from "@/utils/cn";
 
 const TYPE_LABELS: Record<OpportunityType, string> = {
@@ -274,15 +275,14 @@ export function OpportunitiesWorkspace({
             {filtered.map((op) => {
               const tracked = appByOppId.get(op.id);
               const rel = op.relevance;
+              const prov = getRecordProvenanceDisplay(op);
               return (
                 <Card key={op.id} className="card-interactive flex flex-col">
                   <CardHeader>
                     <div className="space-y-1.5 min-w-0">
                       <div className="flex flex-wrap gap-1.5">
                         <Badge variant="emerald">{TYPE_LABELS[op.opportunity_type]}</Badge>
-                        <Badge variant={op.user_id ? "warning" : "neutral"}>
-                          {op.user_id ? "User-Submitted · Unverified" : "Official Directory"}
-                        </Badge>
+                        <Badge variant={prov.variant}>{prov.label}</Badge>
                         {op.work_mode !== "unspecified" && <Badge variant="neutral" className="capitalize">{op.work_mode}</Badge>}
                         {op.compensation_type !== "unspecified" && <Badge variant="gold" className="capitalize">{op.compensation_type}</Badge>}
                         {rel?.score !== null && rel?.score !== undefined && (

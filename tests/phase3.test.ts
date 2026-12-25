@@ -11,6 +11,12 @@ import {
   searchResearchProviders,
 } from "../src/lib/phase3/providers/research.ts";
 import { matchFastPathCommand } from "../src/lib/jarvis/fast-path.ts";
+import { getRecordProvenanceDisplay } from "../src/lib/phase3/provenance.ts";
+import {
+  compareAttestedProfile,
+  computeVerificationSignature,
+  verifyWebhookSignature,
+} from "../src/lib/phase3/verification-provider.ts";
 import {
   higherEdProgramCreateSchema,
   opportunityCreateSchema,
@@ -221,5 +227,64 @@ describe("Phase 3: JARVIS Commands & Validation Schemas", () => {
     assert.equal(opportunityCreateSchema.safeParse({ title: "Intern", organization: "Org", opportunity_type: "internship", description: "Valid description here", official_url: "ftp://bad.url" }).success, false);
     assert.equal(researchSavePaperSchema.safeParse({ source_provider: "openalex", external_id: "W1", title: "Paper Title", source_url: "data:text/html,hi" }).success, false);
     assert.equal(higherEdProgramCreateSchema.safeParse({ entry_type: "entrance_exam", name: "GATE", institution: "IIT", description: "Valid description here", official_url: "https://gate.iisc.ac.in/" }).success, true);
+  });
+});
+
+describe("Phase 3: Institutional Verification Webhook & Data Provenance Labels", () => {
+  it("verifies HMAC-SHA256 webhook signatures, blocks tampering, and rejects stale timestamps", () => {
+    const secret = "test-webhook-secret-minimum-32-characters-long";
+    const body = JSON.stringify({ user_id: "00000000-0000-0000-0000-000000000001", decision: "verified" });
+    const nowTs = String(Math.floor(Date.now() / 1000));
+    const sig = computeVerificationSignature(body, nowTs, secret);
+
+    assert.equal(verifyWebhookSignature({ rawBody: body, timestampHeader: nowTs, signatureHeader: `sha256=${sig}`, secret }).ok, true);
+    assert.equal(verifyWebhookSignature({ rawBody: body + " ", timestampHeader: nowTs, signatureHeader: sig, secret }).ok, false);
+
+    const oldTs = String(Math.floor(Date.now() / 1000) - 600);
+    const oldSig = computeVerificationSignature(body, oldTs, secret);
+    assert.equal(verifyWebhookSignature({ rawBody: body, timestampHeader: oldTs, signatureHeader: oldSig, secret }).ok, false);
+  });
+
+  it("refuses approval when institutional attestation does not match student profile", () => {
+    const stored = {
+      email: "student@uni.edu",
+      college_name: "NIT Surathkal",
+      degree_type: "Bachelor's (B.Tech / B.E.)",
+      course_duration_years: 4,
+      current_academic_year: 4,
+    };
+    const exact = compareAttestedProfile(stored, {
+      user_id: "00000000-0000-0000-0000-000000000001",
+      email: "student@uni.edu",
+      institution: "NIT Surathkal",
+      degree_type: "Bachelor's (B.Tech / B.E.)",
+      course_duration_years: 4,
+      current_academic_year: 4,
+      decision: "verified",
+      verification_source: "institutional_sso",
+      verification_reference: "REF-100",
+    });
+    assert.equal(exact.matches, true);
+
+    const mismatch = compareAttestedProfile(stored, {
+      user_id: "00000000-0000-0000-0000-000000000001",
+      email: "student@uni.edu",
+      institution: "Other College",
+      degree_type: "Bachelor's (B.Tech / B.E.)",
+      course_duration_years: 4,
+      current_academic_year: 2,
+      decision: "verified",
+      verification_source: "institutional_sso",
+      verification_reference: "REF-101",
+    });
+    assert.equal(mismatch.matches, false);
+    assert.deepEqual(mismatch.mismatches.sort(), ["current_academic_year", "institution"]);
+  });
+
+  it("distinguishes Official Directory, Independently Verified Listing, User Submitted, and Stale", () => {
+    assert.equal(getRecordProvenanceDisplay({ record_kind: "official_directory", verification_status: "directory_reference" }).label, "Official Directory");
+    assert.equal(getRecordProvenanceDisplay({ record_kind: "opportunity_listing", verification_status: "independently_verified" }).label, "Independently Verified Listing");
+    assert.equal(getRecordProvenanceDisplay({ user_id: "u1", record_kind: "user_submitted", verification_status: "unverified" }).label, "User Submitted · Unverified");
+    assert.equal(getRecordProvenanceDisplay({ record_kind: "official_directory", verification_status: "stale" }).label, "Stale · Re-check Required");
   });
 });

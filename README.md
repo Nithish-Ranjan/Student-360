@@ -51,6 +51,8 @@ Intelligent, voice-first student development ecosystem built with **Next.js App 
    6. `supabase/migrations/0006_phase2_refinement_complete.sql` (resume hash dedup, enhanced analyzer columns + `input_hash` caching, portfolio section ordering & resume sync RPC)
    7. `supabase/migrations/0007_phase3_opportunities_higher_ed.sql` (Scholarships, Opportunities, Research & Innovation, and final-year RLS-gated Higher Education)
    8. `supabase/migrations/0008_phase3_final_review_corrections.sql` (Academic verification trigger & `is_final_year_student` verification check, `record_kind`/`verification_status` provenance, evergreen portal URLs)
+   9. `supabase/migrations/0009_phase3_verification_hardening.sql` (Privacy-safe `is_final_year_student` blocking cross-user UUID queries, `academic_verification_reference`, immutable `academic_verification_audit_log`, auto-revoke audit logging)
+   - Optional SQL security test suite (rolls back cleanly): `supabase/tests/0009_verification_security_checks.sql`
 3. Add `http://localhost:3000/auth/callback` (and your production Vercel URL) under **Supabase Auth → URL Configuration → Redirect URLs**.
 4. *(Optional, for GitHub OAuth)* Create a GitHub OAuth App with callback URL `http://localhost:3000/api/github/callback` and set `SUPABASE_SERVICE_ROLE_KEY`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, and `GITHUB_TOKEN_ENCRYPTION_KEY` in `.env.local`.
 5. Run:
@@ -74,7 +76,7 @@ Intelligent, voice-first student development ecosystem built with **Next.js App 
    - Live scholarly discovery via **OpenAlex**, **Crossref**, and **arXiv** public APIs (zero API keys required, zero fabricated papers/DOIs/citations), reading list, collections, literature notes, research ideas, and clearly labeled AI-generated abstract explanations via the shared `STUDENT_AI` orchestrator.
 4. **Higher Education (`/modules/higher-education`)**
    - Strict final-year **and trusted verification** gate enforced across **Server Component**, **API routes (`HTTP 403`)**, **PostgreSQL RLS (`public.is_final_year_student(auth.uid())`)**, **PostgreSQL `BEFORE UPDATE` trigger** blocking client edits to verification fields, and **JARVIS actions**.
-   - Self-reported final-year values never auto-verify themselves; students can submit a `pending` request via `POST /api/profile/request-verification` for future external institutional verification (SSO/DigiLocker/trusted reviewer — no admin/faculty portal exists in STUDENT 360).
+   - Self-reported final-year values never auto-verify themselves; students submit a `pending` request via `POST /api/profile/request-verification`. Trusted external verifiers (institutional SSO, DigiLocker, or registrar webhook) call `POST /api/verification/institutional-callback` signed with HMAC-SHA256 (`X-Verification-Signature` + `X-Verification-Timestamp` ±5 min) using `INSTITUTIONAL_VERIFICATION_WEBHOOK_SECRET`. Mismatched identity/timeline fields automatically produce `requires_correction`; every decision & timeline-change revocation is logged in `public.academic_verification_audit_log`.
    - Entrance examination portals, study-abroad directories, connected PG scholarship links, and application/exam timeline tracking.
 
 ## Security Architecture

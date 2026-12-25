@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { handleApiError, requireAuthenticatedUser } from "@/lib/security/auth";
 import { ensureStudentProfileRow } from "@/lib/security/profile";
 import { createAdminClient, isAdminSupabaseConfigured } from "@/lib/supabase/admin";
+import { isInstitutionalVerifierConfigured } from "@/lib/phase3/verification-provider";
 
 /**
  * Allows a student to submit their academic timeline for trusted external verification.
@@ -52,28 +53,52 @@ export async function POST() {
     }
 
     const admin = createAdminClient();
+    const providerConfigured = isInstitutionalVerifierConfigured();
+    const noteText = providerConfigured
+      ? "Submitted by student. Awaiting signed institutional verifier decision."
+      : "Submitted by student. External institutional verifier is not configured yet; request remains Pending.";
+
     const { error } = await admin
       .from("student_profiles")
       .update({
         academic_verification_status: "pending",
         academic_verified_at: null,
         academic_verification_source: null,
-        academic_verification_notes:
-          "Submitted by student. Awaiting external institutional verification (no self-approval permitted).",
+        academic_verification_reference: null,
+        academic_verification_notes: noteText,
       })
       .eq("id", user.id);
 
     if (error) {
       return NextResponse.json(
-        { error: "Could not submit verification request. Ensure migration 0008 is applied." },
+        { error: "Could not submit verification request. Ensure migrations 0008 and 0009 are applied." },
         { status: 500 }
       );
     }
 
+    await admin.from("academic_verification_audit_log").insert({
+      user_id: user.id,
+      previous_status: profile.academic_verification_status ?? "unverified",
+      new_status: "pending",
+      verification_source: "student_request",
+      verification_reference: null,
+      verified_snapshot: {
+        email: profile.email,
+        college_name: profile.college_name,
+        degree_type: profile.degree_type,
+        course_duration_years: profile.course_duration_years,
+        current_academic_year: profile.current_academic_year,
+        expected_graduation_year: profile.expected_graduation_year,
+      },
+      notes: noteText,
+    });
+
     return NextResponse.json({
       status: "pending",
-      message:
-        "Verification request recorded as Pending. Higher Education stays locked until a trusted external institutional verifier confirms your final-year status.",
+      providerConfigured,
+      message: providerConfigured
+        ? "Verification request recorded as Pending. Higher Education unlocks only after a signed institutional verifier confirms your details."
+        : "Verification request recorded as Pending. No external institutional verifier is configured yet, so Higher Education remains locked.",
     });
   } catch (error) {
     return handleApiError(error);

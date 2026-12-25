@@ -40,6 +40,7 @@ export interface StudentProfile {
   academic_verification_status?: AcademicVerificationStatus;
   academic_verified_at?: string | null;
   academic_verification_source?: string | null;
+  academic_verification_reference?: string | null;
   academic_verification_notes?: string | null;
   skills: string[];
   interests: string[];

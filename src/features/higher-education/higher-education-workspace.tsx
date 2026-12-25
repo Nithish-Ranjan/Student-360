@@ -31,6 +31,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input, Select, Textarea } from "@/components/ui/input";
 import { Alert, EmptyState } from "@/components/ui/alert";
+import { getRecordProvenanceDisplay } from "@/lib/phase3/provenance";
 import { parseCommaList } from "@/utils/cn";
 
 const ENTRY_LABELS: Record<HigherEdEntryType, string> = {
@@ -357,14 +358,17 @@ export function HigherEducationWorkspace({
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             {filtered.map((prog) => {
               const tracked = appByProgId.get(prog.id);
+              const prov = getRecordProvenanceDisplay(prog);
               return (
                 <Card key={prog.id} className="card-interactive flex flex-col">
                   <CardHeader>
                     <div className="space-y-1">
                       <div className="flex flex-wrap gap-1.5">
                         <Badge variant="emerald">{ENTRY_LABELS[prog.entry_type]}</Badge>
+                        <Badge variant={prov.variant}>{prov.label}</Badge>
                         <Badge variant="neutral">{prog.country}</Badge>
                       </div>
+                      <p className="text-[11px] text-ink-subtle">{prov.description}</p>
                       <CardTitle className="pt-1">{prog.name}</CardTitle>
                       <CardDescription>{prog.institution}</CardDescription>
                     </div>

@@ -47,6 +47,12 @@ STUDENT 360 — Phase 1 & Phase 2 Setup & Execution Guide
      6) supabase/migrations/0006_phase2_refinement_complete.sql
      7) supabase/migrations/0007_phase3_opportunities_higher_ed.sql
      8) supabase/migrations/0008_phase3_final_review_corrections.sql
+     9) supabase/migrations/0009_phase3_verification_hardening.sql
+   Optional SQL security check (rolls back cleanly, zero data modified):
+     supabase/tests/0009_verification_security_checks.sql
+
+   Optional for trusted institutional academic verification webhook (server-only):
+     INSTITUTIONAL_VERIFICATION_WEBHOOK_SECRET=
 
 4. Configure Redirect URLs
    - Supabase Auth -> URL Configuration -> Redirect URLs:

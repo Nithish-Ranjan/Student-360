@@ -30,6 +30,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input, Select, Textarea } from "@/components/ui/input";
 import { Alert, EmptyState } from "@/components/ui/alert";
+import { getRecordProvenanceDisplay } from "@/lib/phase3/provenance";
 
 const CATEGORY_LABELS: Record<ScholarshipCategory, string> = {
   central_govt: "Central Govt",
@@ -386,6 +387,7 @@ export function ScholarshipsWorkspace({
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
               {filtered.map((s) => {
                 const badge = ELIGIBILITY_BADGE[s.eligibility?.status ?? "unknown"];
+                const prov = getRecordProvenanceDisplay(s);
                 const tracked = appByScholarshipId.get(s.id);
                 return (
                   <Card key={s.id} className="card-interactive flex flex-col">
@@ -394,13 +396,12 @@ export function ScholarshipsWorkspace({
                         <div className="flex flex-wrap gap-1.5">
                           <Badge variant={badge.variant}>{badge.label}</Badge>
                           <Badge variant="neutral">{CATEGORY_LABELS[s.category]}</Badge>
-                          <Badge variant={s.user_id ? "warning" : "neutral"}>
-                            {s.user_id ? "User-Submitted · Unverified" : "Official Directory"}
-                          </Badge>
+                          <Badge variant={prov.variant}>{prov.label}</Badge>
                           <Badge variant="neutral" className="uppercase text-[10px]">
                             {s.study_level === "all" ? "All Levels" : s.study_level}
                           </Badge>
                         </div>
+                        <p className="text-[11px] text-ink-subtle">{prov.description}</p>
                         <CardTitle className="pt-1 leading-snug">{s.name}</CardTitle>
                         <CardDescription>{s.provider}</CardDescription>
                       </div>

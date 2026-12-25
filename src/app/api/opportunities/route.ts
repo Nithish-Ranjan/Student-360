@@ -81,7 +81,7 @@ export async function POST(request: Request) {
     }
 
     const now = new Date().toISOString();
-    let { data, error } = await supabase
+    const { data, error } = await supabase
       .from("opportunities")
       .insert({
         user_id: user.id,
@@ -96,35 +96,34 @@ export async function POST(request: Request) {
       .select("*")
       .single();
 
-    if (error && (error.code === "PGRST204" || error.message.toLowerCase().includes("column"))) {
-      const retry = await supabase
-        .from("opportunities")
-        .insert({
-          user_id: user.id,
-          ...parsed.data,
-          source_name: parsed.data.source_name || parsed.data.organization,
-          source_url: parsed.data.official_url,
-          retrieved_at: now,
-          last_verified_at: null,
-        })
-        .select("*")
-        .single();
-      data = retry.data;
-      error = retry.error;
+    if (error) {
+      const msg = (error.message ?? "").toLowerCase();
+      if (
+        error.code === "PGRST204" ||
+        error.code === "42703" ||
+        isMigrationMissingError(error) ||
+        msg.includes("column") ||
+        msg.includes("schema cache")
+      ) {
+        return NextResponse.json(
+          {
+            error:
+              "Database schema is outdated. Apply supabase/migrations/0007_phase3_opportunities_higher_ed.sql, 0008_phase3_final_review_corrections.sql, and 0009_phase3_verification_hardening.sql in order.",
+            migrationRequired: true,
+          },
+          { status: 503 }
+        );
+      }
+      return NextResponse.json({ error: "Could not save opportunity." }, { status: 500 });
     }
 
-    if (error || !data) {
+    if (!data) {
       return NextResponse.json({ error: "Could not save opportunity." }, { status: 500 });
     }
 
     return NextResponse.json(
       {
-        opportunity: {
-          ...data,
-          record_kind: "user_submitted",
-          verification_status: "unverified",
-          last_verified_at: null,
-        },
+        opportunity: data,
         saved: true,
         verified: false,
         recordKind: "user_submitted",
