@@ -280,6 +280,9 @@ export function OpportunitiesWorkspace({
                     <div className="space-y-1.5 min-w-0">
                       <div className="flex flex-wrap gap-1.5">
                         <Badge variant="emerald">{TYPE_LABELS[op.opportunity_type]}</Badge>
+                        <Badge variant={op.user_id ? "warning" : "neutral"}>
+                          {op.user_id ? "User-Submitted · Unverified" : "Official Directory"}
+                        </Badge>
                         {op.work_mode !== "unspecified" && <Badge variant="neutral" className="capitalize">{op.work_mode}</Badge>}
                         {op.compensation_type !== "unspecified" && <Badge variant="gold" className="capitalize">{op.compensation_type}</Badge>}
                         {rel?.score !== null && rel?.score !== undefined && (
@@ -312,6 +315,11 @@ export function OpportunitiesWorkspace({
                       <div className="flex flex-wrap gap-x-4 text-[11px] text-ink-muted">
                         <span>Deadline: {op.deadline_date ?? "Check official site"}</span>
                         <span>Source: {op.source_name}</span>
+                        <span>
+                          {op.user_id || !op.last_verified_at
+                            ? "Unverified user entry"
+                            : `Directory ref: ${op.last_verified_at.slice(0, 10)}`}
+                        </span>
                       </div>
                     </div>
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-border-subtle">

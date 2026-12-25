@@ -55,11 +55,39 @@ export function HigherEducationLocked({
 }: {
   eligibility: HigherEdEligibility;
 }) {
+  const [submitting, setSubmitting] = React.useState(false);
+  const [status, setStatus] = React.useState(eligibility.verificationStatus);
+  const [feedback, setFeedback] = React.useState<{ variant: "success" | "danger"; text: string } | null>(null);
+
+  async function handleRequestVerification() {
+    setSubmitting(true);
+    setFeedback(null);
+    try {
+      const res = await fetch("/api/profile/request-verification", { method: "POST" });
+      const json = (await res.json().catch(() => ({}))) as {
+        status?: HigherEdEligibility["verificationStatus"];
+        message?: string;
+        error?: string;
+      };
+      if (!res.ok) {
+        setFeedback({ variant: "danger", text: json.error ?? "Could not submit verification request." });
+        return;
+      }
+      if (json.status) setStatus(json.status);
+      setFeedback({
+        variant: "success",
+        text: json.message ?? "Verification request submitted as Pending.",
+      });
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
   return (
     <div className="max-w-3xl space-y-6">
       <header className="border-b border-border-subtle pb-4">
         <p className="text-xs font-semibold uppercase tracking-[0.14em] text-gold-hover">
-          Phase 3 · Final-Year Access Control
+          Phase 3 · Final-Year Verification Gate
         </p>
         <h1 className="mt-1 font-display text-[30px] sm:text-[34px] font-medium text-ink tracking-[-0.025em]">
           Higher Education
@@ -71,43 +99,61 @@ export function HigherEducationLocked({
           <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-pale-sage border border-border text-emerald">
             <Lock className="h-6 w-6" />
           </div>
-          <Badge variant="gold">Locked — Final Academic Year Only</Badge>
+          <Badge variant={status === "rejected" ? "danger" : "gold"} className="capitalize">
+            Locked · Status: {status.replaceAll("_", " ")}
+          </Badge>
           <h2 className="font-display text-2xl sm:text-3xl font-medium text-ink">
-            Reserved for Verified Final-Year Students
+            Requires Verified Final-Year Status
           </h2>
           <p className="mx-auto max-w-xl text-[15px] text-ink-secondary leading-relaxed">
             {eligibility.reason}
           </p>
 
-          <div className="mx-auto max-w-lg grid grid-cols-1 sm:grid-cols-3 gap-3 text-left pt-2">
-            <div className="rounded-[var(--radius-md)] border border-border bg-canvas-subtle/60 p-3.5">
-              <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-ink-subtle">Current Year</p>
-              <p className="mt-1 text-base font-semibold text-ink">
+          <div className="mx-auto max-w-xl grid grid-cols-2 sm:grid-cols-4 gap-3 text-left pt-2">
+            <div className="rounded-[var(--radius-md)] border border-border bg-canvas-subtle/60 p-3">
+              <p className="text-[10.5px] font-semibold uppercase tracking-[0.08em] text-ink-subtle">Current Year</p>
+              <p className="mt-1 text-sm font-semibold text-ink">
                 {eligibility.currentAcademicYear !== null ? `Year ${eligibility.currentAcademicYear}` : "Not set"}
               </p>
             </div>
-            <div className="rounded-[var(--radius-md)] border border-border bg-canvas-subtle/60 p-3.5">
-              <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-ink-subtle">Course Duration</p>
-              <p className="mt-1 text-base font-semibold text-ink">
-                {eligibility.courseDurationYears !== null ? `${eligibility.courseDurationYears} years` : "Not set"}
+            <div className="rounded-[var(--radius-md)] border border-border bg-canvas-subtle/60 p-3">
+              <p className="text-[10.5px] font-semibold uppercase tracking-[0.08em] text-ink-subtle">Duration</p>
+              <p className="mt-1 text-sm font-semibold text-ink">
+                {eligibility.courseDurationYears !== null ? `${eligibility.courseDurationYears} yrs` : "Not set"}
               </p>
             </div>
-            <div className="rounded-[var(--radius-md)] border border-border bg-canvas-subtle/60 p-3.5">
-              <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-ink-subtle">Expected Grad</p>
-              <p className="mt-1 text-base font-semibold text-ink">
+            <div className="rounded-[var(--radius-md)] border border-border bg-canvas-subtle/60 p-3">
+              <p className="text-[10.5px] font-semibold uppercase tracking-[0.08em] text-ink-subtle">Expected Grad</p>
+              <p className="mt-1 text-sm font-semibold text-ink">
                 {eligibility.expectedGraduationYear ?? "Not set"}
+              </p>
+            </div>
+            <div className="rounded-[var(--radius-md)] border border-border bg-canvas-subtle/60 p-3">
+              <p className="text-[10.5px] font-semibold uppercase tracking-[0.08em] text-ink-subtle">Verification</p>
+              <p className="mt-1 text-sm font-semibold capitalize text-ink">
+                {status.replaceAll("_", " ")}
               </p>
             </div>
           </div>
 
-          <p className="mx-auto max-w-lg text-xs text-ink-muted">
-            {eligibility.unlockRequirement} This restriction is enforced server-side across API
-            routes, database RLS policies, and JARVIS actions.
+          {feedback && <Alert variant={feedback.variant}>{feedback.text}</Alert>}
+
+          <p className="mx-auto max-w-lg text-xs text-ink-muted leading-relaxed">
+            {eligibility.unlockRequirement} Because STUDENT 360 has no admin or faculty portal,
+            self-reported profile values cannot auto-verify themselves; verification requires a
+            trusted institutional SSO, DigiLocker, or server-side reviewer update.
           </p>
 
           <div className="pt-2 flex flex-wrap justify-center gap-3">
+            {eligibility.isFinalYear && status !== "pending" && status !== "verified" && (
+              <Button loading={submitting} onClick={() => void handleRequestVerification()}>
+                Request verification
+              </Button>
+            )}
             <Link href="/profile">
-              <Button>Review &amp; Update My Profile</Button>
+              <Button variant={eligibility.isFinalYear && status !== "pending" ? "outline" : "primary"}>
+                Review &amp; Update My Profile
+              </Button>
             </Link>
             <Link href="/modules/scholarships">
               <Button variant="outline">Explore Scholarships</Button>

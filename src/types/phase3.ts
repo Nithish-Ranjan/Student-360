@@ -9,6 +9,17 @@ export type AvailabilityStatus =
   | "closed"
   | "check_official_portal";
 
+export type RecordKind =
+  | "official_directory"
+  | "opportunity_listing"
+  | "user_submitted";
+
+export type RecordVerificationStatus =
+  | "directory_reference"
+  | "independently_verified"
+  | "unverified"
+  | "stale";
+
 export type ScholarshipCategory =
   | "central_govt"
   | "state_govt"
@@ -55,8 +66,10 @@ export interface Scholarship {
   source_name: string;
   source_url: string;
   availability_status: AvailabilityStatus;
+  record_kind?: RecordKind;
+  verification_status?: RecordVerificationStatus;
   retrieved_at: string;
-  last_verified_at: string;
+  last_verified_at: string | null;
   created_at: string;
   updated_at: string;
   eligibility?: ScholarshipEligibilityEvaluation;
@@ -138,8 +151,10 @@ export interface Opportunity {
   source_name: string;
   source_url: string;
   availability_status: AvailabilityStatus;
+  record_kind?: RecordKind;
+  verification_status?: RecordVerificationStatus;
   retrieved_at: string;
-  last_verified_at: string;
+  last_verified_at: string | null;
   created_at: string;
   updated_at: string;
   relevance?: OpportunityRelevance;
@@ -214,6 +229,16 @@ export interface ResearchIdea {
 // Higher Education
 export interface HigherEdEligibility {
   unlocked: boolean;
+  isFinalYear: boolean;
+  verificationStatus:
+    | "unverified"
+    | "pending"
+    | "verified"
+    | "rejected"
+    | "requires_correction";
+  verifiedAt: string | null;
+  verificationSource: string | null;
+  verificationNotes: string | null;
   currentAcademicYear: number | null;
   courseDurationYears: number | null;
   expectedGraduationYear: number | null;
@@ -240,8 +265,10 @@ export interface HigherEdProgram {
   source_name: string;
   source_url: string;
   availability_status: AvailabilityStatus;
+  record_kind?: RecordKind;
+  verification_status?: RecordVerificationStatus;
   retrieved_at: string;
-  last_verified_at: string;
+  last_verified_at: string | null;
   created_at: string;
   updated_at: string;
 }

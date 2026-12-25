@@ -46,6 +46,7 @@ STUDENT 360 — Phase 1 & Phase 2 Setup & Execution Guide
      5) supabase/migrations/0005_phase2_refinement_resumes.sql
      6) supabase/migrations/0006_phase2_refinement_complete.sql
      7) supabase/migrations/0007_phase3_opportunities_higher_ed.sql
+     8) supabase/migrations/0008_phase3_final_review_corrections.sql
 
 4. Configure Redirect URLs
    - Supabase Auth -> URL Configuration -> Redirect URLs:

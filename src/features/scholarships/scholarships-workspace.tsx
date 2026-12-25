@@ -394,6 +394,9 @@ export function ScholarshipsWorkspace({
                         <div className="flex flex-wrap gap-1.5">
                           <Badge variant={badge.variant}>{badge.label}</Badge>
                           <Badge variant="neutral">{CATEGORY_LABELS[s.category]}</Badge>
+                          <Badge variant={s.user_id ? "warning" : "neutral"}>
+                            {s.user_id ? "User-Submitted · Unverified" : "Official Directory"}
+                          </Badge>
                           <Badge variant="neutral" className="uppercase text-[10px]">
                             {s.study_level === "all" ? "All Levels" : s.study_level}
                           </Badge>
@@ -422,7 +425,11 @@ export function ScholarshipsWorkspace({
                         <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-ink-muted">
                           <span>Deadline: <strong>{formatDateLabel(s.deadline_date)}</strong></span>
                           <span>Source: {s.source_name}</span>
-                          <span>Verified: {formatDateLabel(s.last_verified_at)}</span>
+                          <span>
+                            {s.user_id || !s.last_verified_at
+                              ? "Verification: Unverified (user-submitted)"
+                              : `Directory checked: ${formatDateLabel(s.last_verified_at)}`}
+                          </span>
                         </div>
                       </div>
                       <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-border-subtle">

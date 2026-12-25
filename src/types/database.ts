@@ -17,6 +17,13 @@ export const DEGREE_TYPE_OPTIONS: { value: DegreeType; label: string; typicalDur
   { value: "Other", label: "Other", typicalDuration: 4 },
 ];
 
+export type AcademicVerificationStatus =
+  | "unverified"
+  | "pending"
+  | "verified"
+  | "rejected"
+  | "requires_correction";
+
 export interface StudentProfile {
   id: string;
   full_name: string;
@@ -30,6 +37,10 @@ export interface StudentProfile {
   course_duration_years: number | null;
   current_academic_year: number | null;
   expected_graduation_year: number | null;
+  academic_verification_status?: AcademicVerificationStatus;
+  academic_verified_at?: string | null;
+  academic_verification_source?: string | null;
+  academic_verification_notes?: string | null;
   skills: string[];
   interests: string[];
   career_goals: string | null;

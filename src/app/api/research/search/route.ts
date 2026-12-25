@@ -1,17 +1,33 @@
 import { NextResponse } from "next/server";
 import { handleApiError, requireAuthenticatedUser } from "@/lib/security/auth";
-import { searchResearchProviders } from "@/lib/phase3/providers/research";
+import {
+  checkResearchSearchThrottle,
+  searchResearchProviders,
+} from "@/lib/phase3/providers/research";
 import type { ResearchSourceProvider } from "@/types/phase3";
 
 export async function GET(request: Request) {
   try {
-    await requireAuthenticatedUser();
+    const { user } = await requireAuthenticatedUser();
     const { searchParams } = new URL(request.url);
     const query = (searchParams.get("q") ?? "").trim();
     if (query.length < 2) {
       return NextResponse.json(
         { error: "Enter at least 2 characters to search scholarly papers." },
         { status: 400 }
+      );
+    }
+
+    const throttle = checkResearchSearchThrottle(user.id);
+    if (!throttle.allowed) {
+      return NextResponse.json(
+        {
+          error: `Scholarly search rate limit reached. Please wait ${throttle.retryAfterSeconds}s before searching again.`,
+        },
+        {
+          status: 429,
+          headers: { "Retry-After": String(throttle.retryAfterSeconds) },
+        }
       );
     }
 

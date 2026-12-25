@@ -81,24 +81,57 @@ export async function POST(request: Request) {
     }
 
     const now = new Date().toISOString();
-    const { data, error } = await supabase
+    let { data, error } = await supabase
       .from("opportunities")
       .insert({
         user_id: user.id,
         ...parsed.data,
         source_name: parsed.data.source_name || parsed.data.organization,
         source_url: parsed.data.official_url,
+        record_kind: "user_submitted",
+        verification_status: "unverified",
         retrieved_at: now,
-        last_verified_at: now,
+        last_verified_at: null,
       })
       .select("*")
       .single();
+
+    if (error && (error.code === "PGRST204" || error.message.toLowerCase().includes("column"))) {
+      const retry = await supabase
+        .from("opportunities")
+        .insert({
+          user_id: user.id,
+          ...parsed.data,
+          source_name: parsed.data.source_name || parsed.data.organization,
+          source_url: parsed.data.official_url,
+          retrieved_at: now,
+          last_verified_at: null,
+        })
+        .select("*")
+        .single();
+      data = retry.data;
+      error = retry.error;
+    }
 
     if (error || !data) {
       return NextResponse.json({ error: "Could not save opportunity." }, { status: 500 });
     }
 
-    return NextResponse.json({ opportunity: data, verified: true }, { status: 201 });
+    return NextResponse.json(
+      {
+        opportunity: {
+          ...data,
+          record_kind: "user_submitted",
+          verification_status: "unverified",
+          last_verified_at: null,
+        },
+        saved: true,
+        verified: false,
+        recordKind: "user_submitted",
+        verificationStatus: "unverified",
+      },
+      { status: 201 }
+    );
   } catch (error) {
     return handleApiError(error);
   }

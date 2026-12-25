@@ -17,84 +17,111 @@ export function checkHigherEducationEligibility(
     | "course_duration_years"
     | "expected_graduation_year"
     | "degree_type"
+    | "academic_verification_status"
+    | "academic_verified_at"
+    | "academic_verification_source"
+    | "academic_verification_notes"
   > | null
 ): HigherEdEligibility {
   const year = profile?.current_academic_year ?? null;
   const duration = profile?.course_duration_years ?? null;
   const grad = profile?.expected_graduation_year ?? null;
   const degree = profile?.degree_type ?? null;
+  const verificationStatus = profile?.academic_verification_status ?? "unverified";
+  const verifiedAt = profile?.academic_verified_at ?? null;
+  const verificationSource = profile?.academic_verification_source ?? null;
+  const verificationNotes = profile?.academic_verification_notes ?? null;
   const unlockRequirement =
-    "Higher Education unlocks automatically once your verified academic profile confirms you are in your final academic year (Current Academic Year equals Course Duration Years).";
+    "Higher Education unlocks ONLY when BOTH conditions are met: (1) your timeline confirms you are in your final academic year (Current Academic Year equals Course Duration Years), AND (2) a trusted server-side verification process has marked your academic status as Verified.";
+
+  const baseLocked = {
+    unlocked: false,
+    verificationStatus,
+    verifiedAt,
+    verificationSource,
+    verificationNotes,
+    currentAcademicYear: year,
+    courseDurationYears: duration,
+    expectedGraduationYear: grad,
+    degreeType: degree,
+    unlockRequirement,
+  };
 
   if (!profile) {
     return {
-      unlocked: false,
-      currentAcademicYear: null,
-      courseDurationYears: null,
-      expectedGraduationYear: null,
-      degreeType: null,
+      ...baseLocked,
+      isFinalYear: false,
       reason: "Your academic profile could not be verified. Complete your profile to check eligibility.",
-      unlockRequirement,
     };
   }
 
   if (duration === null || year === null) {
     return {
-      unlocked: false,
-      currentAcademicYear: year,
-      courseDurationYears: duration,
-      expectedGraduationYear: grad,
-      degreeType: degree,
+      ...baseLocked,
+      isFinalYear: false,
       reason:
-        "Your academic timeline is incomplete (missing current academic year or total course duration). Update your profile to verify eligibility.",
-      unlockRequirement,
+        "Your academic timeline is incomplete (missing current academic year or total course duration). Update your profile first.",
     };
   }
 
   if (!Number.isInteger(duration) || duration < 1 || duration > 8) {
     return {
-      unlocked: false,
-      currentAcademicYear: year,
-      courseDurationYears: duration,
-      expectedGraduationYear: grad,
-      degreeType: degree,
+      ...baseLocked,
+      isFinalYear: false,
       reason:
         "Your course duration value appears inconsistent. Please update it in My Profile (1–8 years).",
-      unlockRequirement,
     };
   }
 
   if (!Number.isInteger(year) || year < 1 || year > duration) {
     return {
-      unlocked: false,
-      currentAcademicYear: year,
-      courseDurationYears: duration,
-      expectedGraduationYear: grad,
-      degreeType: degree,
+      ...baseLocked,
+      isFinalYear: false,
       reason: `Your current academic year (${year}) is inconsistent with your ${duration}-year course duration. Please correct your profile.`,
-      unlockRequirement,
     };
   }
 
   if (year < duration) {
     return {
-      unlocked: false,
-      currentAcademicYear: year,
-      courseDurationYears: duration,
-      expectedGraduationYear: grad,
-      degreeType: degree,
-      reason: `You are currently in Year ${year} of your ${duration}-year programme. Higher Education planning opens automatically when you enter Year ${duration}.`,
-      unlockRequirement,
+      ...baseLocked,
+      isFinalYear: false,
+      reason: `You are currently in Year ${year} of your ${duration}-year programme. Higher Education opens in your verified final year (Year ${duration}).`,
+    };
+  }
+
+  // Self-reported final year alone is NOT sufficient! Require trusted verification.
+  const isServerVerified =
+    verificationStatus === "verified" &&
+    Boolean(verifiedAt) &&
+    Boolean(verificationSource);
+
+  if (!isServerVerified) {
+    const statusMessages: Record<typeof verificationStatus, string> = {
+      unverified: `Your profile shows Year ${year} of ${duration}, which is self-reported and not yet institutionally verified. Submit your academic details for verification to unlock Higher Education.`,
+      pending: `Your final-year timeline (Year ${year} of ${duration}) is pending trusted institutional verification. STUDENT 360 cannot auto-approve self-reported values.`,
+      rejected: `Your academic verification request was rejected.${verificationNotes ? ` Note: ${verificationNotes}` : " Review your profile details before re-submitting."}`,
+      requires_correction: `Your academic verification requires correction.${verificationNotes ? ` Note: ${verificationNotes}` : " Update your academic details in My Profile and re-submit."}`,
+      verified: `Verification metadata is incomplete (missing timestamp or source). Please contact support or re-submit for verification.`,
+    };
+    return {
+      ...baseLocked,
+      isFinalYear: true,
+      reason: statusMessages[verificationStatus],
     };
   }
 
   return {
     unlocked: true,
+    isFinalYear: true,
+    verificationStatus,
+    verifiedAt,
+    verificationSource,
+    verificationNotes,
     currentAcademicYear: year,
     courseDurationYears: duration,
     expectedGraduationYear: grad,
     degreeType: degree,
-    reason: `Unlocked: Verified final-year student (Year ${year} of ${duration}).`,
+    reason: `Unlocked: Verified final-year student (Year ${year} of ${duration}) via ${verificationSource}.`,
     unlockRequirement,
   };
 }
