@@ -380,9 +380,16 @@ export function JarvisProvider({ children }: { children: React.ReactNode }) {
         const result = payload.result;
         if (result.verified && result.navigateTo) {
           router.push(result.navigateTo);
+          router.refresh();
         } else if (
           result.verified &&
-          (action === "update_profile" || action === "create_task")
+          (action === "update_profile" ||
+            action === "create_task" ||
+            action === "create_project" ||
+            action === "add_learning_resource" ||
+            action === "update_portfolio" ||
+            action === "analyze_resume" ||
+            action === "analyze_skill_gaps")
         ) {
           router.refresh();
         }

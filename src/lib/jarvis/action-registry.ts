@@ -1,16 +1,25 @@
 import { z } from "zod";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type {
-  JarvisActionName,
-  JarvisActionResult,
-} from "@/types/jarvis";
+import type { JarvisActionName, JarvisActionResult } from "@/types/jarvis";
 import { profileUpdateSchema, taskCreateSchema } from "@/features/profile/validation";
 import {
   ensureStudentProfileRow,
   formatProfileDatabaseError,
   verifyProfileFieldsMatch,
 } from "@/lib/security/profile";
+import { resumeContentToPlainText } from "@/features/career/resume-helpers";
+import {
+  GeminiStructuredError,
+  generateStructuredJson,
+} from "@/lib/gemini/structured";
+import {
+  getDecryptedGitHubToken,
+  githubFetch,
+  isGitHubOAuthConfigured,
+  type GitHubApiRepo,
+} from "@/lib/github/client";
 import type { StudentProfile, StudentTask } from "@/types/database";
+import type { ResumeContent } from "@/types/phase2";
 
 export interface ActionExecutionContext {
   userId: string;
@@ -20,14 +29,14 @@ export interface ActionExecutionContext {
   clientRequestId?: string;
 }
 
-export interface JarvisActionDefinition<TSchema extends z.ZodTypeAny = z.ZodTypeAny> {
+export interface RegisteredJarvisAction {
   name: JarvisActionName;
   description: string;
-  inputSchema: TSchema;
+  inputSchema: z.ZodTypeAny;
   requiresAuth: boolean;
   requiresConfirmation: boolean;
   execute: (
-    params: z.infer<TSchema>,
+    params: unknown,
     ctx: ActionExecutionContext
   ) => Promise<JarvisActionResult>;
 }
@@ -69,146 +78,42 @@ const updateProfileActionSchema = z
     message: "At least one permitted profile field must be provided.",
   });
 
-const navigateDashboardAction: JarvisActionDefinition<typeof emptySchema> = {
-  name: "navigate_dashboard",
-  description: "Navigate the student to the main STUDENT 360 Dashboard.",
-  inputSchema: emptySchema,
-  requiresAuth: true,
-  requiresConfirmation: false,
-  async execute() {
-    return {
-      success: true,
-      action: "navigate_dashboard",
-      spokenSummary: "Opening your dashboard now.",
-      verified: true,
-      navigateTo: "/dashboard",
-    };
-  },
-};
+const skillGapActionSchema = z.object({
+  target_role: z.string().trim().min(2).max(160),
+});
 
-const navigateProfileAction: JarvisActionDefinition<typeof emptySchema> = {
-  name: "navigate_profile",
-  description: "Navigate the student to My Profile to view or edit their details.",
-  inputSchema: emptySchema,
-  requiresAuth: true,
-  requiresConfirmation: false,
-  async execute() {
-    return {
-      success: true,
-      action: "navigate_profile",
-      spokenSummary: "Opening your profile now.",
-      verified: true,
-      navigateTo: "/profile",
-    };
-  },
-};
+const addLearningActionSchema = z.object({
+  title: z.string().trim().min(2).max(180),
+  topic: z.string().trim().max(120).optional().nullable(),
+  external_url: z
+    .string()
+    .trim()
+    .url()
+    .refine((u) => /^https?:\/\//i.test(u))
+    .optional()
+    .nullable(),
+});
 
-const navigateSettingsAction: JarvisActionDefinition<typeof emptySchema> = {
-  name: "navigate_settings",
-  description: "Navigate the student to Account Settings & Security.",
-  inputSchema: emptySchema,
-  requiresAuth: true,
-  requiresConfirmation: false,
-  async execute() {
-    return {
-      success: true,
-      action: "navigate_settings",
-      spokenSummary: "Opening your settings now.",
-      verified: true,
-      navigateTo: "/settings",
-    };
-  },
-};
+const createProjectActionSchema = z.object({
+  title: z.string().trim().min(1).max(160),
+  short_summary: z.string().trim().max(400).optional().nullable(),
+  category: z.string().trim().max(80).optional(),
+  tech_stack: z.array(z.string().trim().min(1).max(60)).max(20).optional(),
+});
 
-const getProfileAction: JarvisActionDefinition<typeof emptySchema> = {
-  name: "get_profile",
-  description: "Retrieve the authenticated student's saved profile details from Supabase.",
-  inputSchema: emptySchema,
-  requiresAuth: true,
-  requiresConfirmation: false,
-  async execute(_params, ctx) {
-    const ensured = await ensureStudentProfileRow(ctx.supabase, {
-      id: ctx.userId,
-      email: ctx.userEmail,
-      user_metadata: ctx.userMetadata ?? {},
-    });
+const analyzeGitHubRepoActionSchema = z.object({
+  repo_name: z.string().trim().min(1).max(200).optional(),
+});
 
-    if (!ensured.profile) {
-      return {
-        success: false,
-        action: "get_profile",
-        spokenSummary: "I could not retrieve your profile details from Supabase right now.",
-        verified: false,
-        error: ensured.error ?? "Profile not found",
-      };
-    }
-
-    const profile: Partial<StudentProfile> = {
-      id: ensured.profile.id,
-      full_name: ensured.profile.full_name,
-      email: ensured.profile.email,
-      college_name: ensured.profile.college_name,
-      course_name: ensured.profile.course_name,
-      degree_type: ensured.profile.degree_type,
-      department: ensured.profile.department,
-      current_academic_year: ensured.profile.current_academic_year,
-      course_duration_years: ensured.profile.course_duration_years,
-      expected_graduation_year: ensured.profile.expected_graduation_year,
-      skills: ensured.profile.skills,
-      interests: ensured.profile.interests,
-      career_goals: ensured.profile.career_goals,
-      onboarding_completed: ensured.profile.onboarding_completed,
-    };
-
-    const parts: string[] = [];
-    parts.push(`Your profile is registered under ${profile.full_name ?? "your name"}.`);
-
-    if (profile.course_name && profile.college_name) {
-      parts.push(`You are studying ${profile.course_name} at ${profile.college_name}.`);
-    } else if (profile.college_name) {
-      parts.push(`Your college is listed as ${profile.college_name}.`);
-    } else if (profile.course_name) {
-      parts.push(`Your course is listed as ${profile.course_name}.`);
-    }
-
-    if (profile.department) {
-      parts.push(`Your department is ${profile.department}.`);
-    }
-
-    if (profile.current_academic_year) {
-      parts.push(
-        profile.course_duration_years
-          ? `You are in year ${profile.current_academic_year} of ${profile.course_duration_years}.`
-          : `You are in academic year ${profile.current_academic_year}.`
-      );
-    }
-
-    if (profile.expected_graduation_year) {
-      parts.push(`Expected graduation is ${profile.expected_graduation_year}.`);
-    }
-
-    if (profile.skills && profile.skills.length > 0) {
-      const sample = profile.skills.slice(0, 4).join(", ");
-      const more = profile.skills.length > 4 ? `, and ${profile.skills.length - 4} more` : "";
-      parts.push(`Your skills include ${sample}${more}.`);
-    }
-
-    if (profile.career_goals) {
-      const trimmedGoal = profile.career_goals.trim();
-      const shortGoal =
-        trimmedGoal.length > 120 ? `${trimmedGoal.slice(0, 117)}...` : trimmedGoal;
-      parts.push(`Your career goal is: ${shortGoal}`);
-    }
-
-    return {
-      success: true,
-      action: "get_profile",
-      spokenSummary: parts.join(" "),
-      verified: true,
-      data: { profile },
-    };
-  },
-};
+const updatePortfolioActionSchema = z
+  .object({
+    headline: z.string().trim().max(180).optional(),
+    bio: z.string().trim().max(2000).optional(),
+    is_public: z.boolean().optional(),
+  })
+  .refine((o) => Object.keys(o).length > 0, {
+    message: "Specify at least one portfolio field to update.",
+  });
 
 function formatFieldValueForSpeech(key: string, value: unknown): string {
   const label = key.replaceAll("_", " ");
@@ -221,183 +126,723 @@ function formatFieldValueForSpeech(key: string, value: unknown): string {
   return `${label} to ${String(value)}`;
 }
 
-const updateProfileAction: JarvisActionDefinition<typeof updateProfileActionSchema> = {
-  name: "update_profile",
-  description:
-    "Update one or more permitted fields on the authenticated student's profile. Requires confirmation before execution.",
-  inputSchema: updateProfileActionSchema,
-  requiresAuth: true,
-  requiresConfirmation: true,
-  async execute(params, ctx) {
-    const parsed = profileUpdateSchema.safeParse(params);
-    if (!parsed.success) {
+function makeNavAction(
+  name: JarvisActionName,
+  description: string,
+  navigateTo: string,
+  spokenSummary: string
+): RegisteredJarvisAction {
+  return {
+    name,
+    description,
+    inputSchema: emptySchema,
+    requiresAuth: true,
+    requiresConfirmation: false,
+    async execute() {
       return {
-        success: false,
-        action: "update_profile",
-        spokenSummary:
-          parsed.error.issues[0]?.message ??
-          "Those profile details did not pass validation. Please try again.",
-        verified: false,
-        error: parsed.error.issues[0]?.message ?? "Invalid profile update",
+        success: true,
+        action: name,
+        spokenSummary,
+        verified: true,
+        navigateTo,
       };
-    }
+    },
+  };
+}
 
-    // Ensure profile row exists before updating so PostgREST never silently updates 0 rows.
-    const ensured = await ensureStudentProfileRow(ctx.supabase, {
-      id: ctx.userId,
-      email: ctx.userEmail,
-      user_metadata: ctx.userMetadata ?? {},
-    });
+export const JARVIS_ACTION_REGISTRY: Record<JarvisActionName, RegisteredJarvisAction> = {
+  // --- Navigation ---
+  navigate_dashboard: makeNavAction(
+    "navigate_dashboard",
+    "Navigate the student to the main STUDENT 360 Dashboard.",
+    "/dashboard",
+    "Opening your dashboard now."
+  ),
+  navigate_profile: makeNavAction(
+    "navigate_profile",
+    "Navigate the student to My Profile.",
+    "/profile",
+    "Opening your profile now."
+  ),
+  navigate_settings: makeNavAction(
+    "navigate_settings",
+    "Navigate the student to Account Settings & Security.",
+    "/settings",
+    "Opening your settings now."
+  ),
+  navigate_resume: makeNavAction(
+    "navigate_resume",
+    "Navigate to the Resume & Career workspace (builder, AI analyzer, JD matcher, skill gaps).",
+    "/modules/resume-career",
+    "Opening your Resume and Career workspace."
+  ),
+  navigate_learning: makeNavAction(
+    "navigate_learning",
+    "Navigate to the Learning Hub workspace (roadmaps, progress, verified resources).",
+    "/modules/learning",
+    "Opening your Learning Hub."
+  ),
+  navigate_projects: makeNavAction(
+    "navigate_projects",
+    "Navigate to the Projects & Portfolio workspace.",
+    "/modules/projects",
+    "Opening your Projects workspace."
+  ),
+  navigate_portfolio: makeNavAction(
+    "navigate_portfolio",
+    "Navigate to the Portfolio Builder tab.",
+    "/modules/projects?tab=portfolio",
+    "Opening your Portfolio Builder."
+  ),
+  navigate_productivity: makeNavAction(
+    "navigate_productivity",
+    "Navigate to the Productivity workspace (tasks, deadlines, schedule, focus timer).",
+    "/modules/productivity",
+    "Opening your Productivity workspace."
+  ),
 
-    if (!ensured.profile) {
-      return {
-        success: false,
-        action: "update_profile",
-        spokenSummary: "I could not access your profile record in Supabase to apply that update.",
-        verified: false,
-        error: ensured.error ?? "Profile record unavailable",
-      };
-    }
-
-    // Cross-field validation against existing DB values for partial updates.
-    const nextYear =
-      parsed.data.current_academic_year !== undefined
-        ? parsed.data.current_academic_year
-        : ensured.profile.current_academic_year;
-    const nextDuration =
-      parsed.data.course_duration_years !== undefined
-        ? parsed.data.course_duration_years
-        : ensured.profile.course_duration_years;
-
-    if (nextYear != null && nextDuration != null && nextYear > nextDuration) {
-      const msg = `Current academic year (${nextYear}) cannot exceed your course duration of ${nextDuration} years.`;
-      return {
-        success: false,
-        action: "update_profile",
-        spokenSummary: msg,
-        verified: false,
-        error: msg,
-      };
-    }
-
-    const { error: updateError } = await ctx.supabase
-      .from("student_profiles")
-      .update(parsed.data)
-      .eq("id", ctx.userId);
-
-    if (updateError) {
-      const friendly = formatProfileDatabaseError(updateError);
-      return {
-        success: false,
-        action: "update_profile",
-        spokenSummary: friendly,
-        verified: false,
-        error: updateError.message,
-      };
-    }
-
-    // Verify persisted state with a fresh read and compare every updated field.
-    const { data: verifiedRow, error: verifyError } = await ctx.supabase
-      .from("student_profiles")
-      .select(
-        "id, full_name, phone, college_name, course_name, degree_type, department, course_duration_years, current_academic_year, expected_graduation_year, skills, interests, career_goals, updated_at"
-      )
-      .eq("id", ctx.userId)
-      .single();
-
-    if (verifyError || !verifiedRow) {
-      return {
-        success: false,
-        action: "update_profile",
-        spokenSummary:
-          "The update was submitted, though I could not verify the saved record in Supabase.",
-        verified: false,
-        error: verifyError?.message ?? "Verification read failed",
-      };
-    }
-
-    const mismatches = verifyProfileFieldsMatch(
-      parsed.data as Record<string, unknown>,
-      verifiedRow as Record<string, unknown>
-    );
-
-    if (mismatches.length > 0) {
-      return {
-        success: false,
-        action: "update_profile",
-        spokenSummary:
-          "I submitted the update, but the saved values did not match when I verified your profile.",
-        verified: false,
-        error: `Field mismatch on: ${mismatches.join(", ")}`,
-      };
-    }
-
-    const descriptions = Object.entries(parsed.data).map(([k, v]) =>
-      formatFieldValueForSpeech(k, v)
-    );
-    const spokenDetail =
-      descriptions.length === 1 && !descriptions[0]!.startsWith("cleared ")
-        ? `updated your ${descriptions[0]}`
-        : `updated ${descriptions.join(", ")}`;
-
-    return {
-      success: true,
-      action: "update_profile",
-      spokenSummary: `Done. I have ${spokenDetail} and verified it in your profile.`,
-      verified: true,
-      data: { profile: verifiedRow, updatedFields: Object.keys(parsed.data) },
-    };
-  },
-};
-
-const createTaskAction: JarvisActionDefinition<typeof taskCreateSchema> = {
-  name: "create_task",
-  description:
-    "Create a new personal task for the authenticated student in the Supabase tasks table. Requires confirmation before execution.",
-  inputSchema: taskCreateSchema,
-  requiresAuth: true,
-  requiresConfirmation: true,
-  async execute(params, ctx) {
-    const requestId = params.client_request_id ?? ctx.clientRequestId ?? null;
-
-    if (requestId) {
-      const { data: existing } = await ctx.supabase
-        .from("tasks")
-        .select("id, title, description, due_date, status, created_at")
-        .eq("user_id", ctx.userId)
-        .eq("client_request_id", requestId)
-        .maybeSingle();
-
-      if (existing) {
-        const task = existing as StudentTask;
+  // --- Profile ---
+  get_profile: {
+    name: "get_profile",
+    description: "Retrieve the authenticated student's saved profile details from Supabase.",
+    inputSchema: emptySchema,
+    requiresAuth: true,
+    requiresConfirmation: false,
+    async execute(_params, ctx) {
+      const ensured = await ensureStudentProfileRow(ctx.supabase, {
+        id: ctx.userId,
+        email: ctx.userEmail,
+        user_metadata: ctx.userMetadata ?? {},
+      });
+      if (!ensured.profile) {
         return {
-          success: true,
-          action: "create_task",
-          spokenSummary: `That task, "${task.title}", is already saved and verified.`,
-          verified: true,
-          data: { task, deduplicated: true },
+          success: false,
+          action: "get_profile",
+          spokenSummary: "I could not retrieve your profile details from Supabase right now.",
+          verified: false,
+          error: ensured.error ?? "Profile not found",
         };
       }
-    }
+      const profile = ensured.profile as Partial<StudentProfile>;
+      const parts: string[] = [];
+      parts.push(`Your profile is registered under ${profile.full_name ?? "your name"}.`);
+      if (profile.course_name && profile.college_name) {
+        parts.push(`You are studying ${profile.course_name} at ${profile.college_name}.`);
+      } else if (profile.college_name) {
+        parts.push(`Your college is listed as ${profile.college_name}.`);
+      }
+      if (profile.current_academic_year) {
+        parts.push(
+          profile.course_duration_years
+            ? `You are in year ${profile.current_academic_year} of ${profile.course_duration_years}.`
+            : `You are in academic year ${profile.current_academic_year}.`
+        );
+      }
+      if (profile.skills && profile.skills.length > 0) {
+        parts.push(`Your skills include ${profile.skills.slice(0, 4).join(", ")}.`);
+      }
+      return {
+        success: true,
+        action: "get_profile",
+        spokenSummary: parts.join(" "),
+        verified: true,
+        data: { profile },
+      };
+    },
+  },
 
-    const { data: inserted, error: insertError } = await ctx.supabase
-      .from("tasks")
-      .insert({
-        user_id: ctx.userId,
-        title: params.title,
-        description: params.description ?? null,
-        due_date: params.due_date ?? null,
-        status: "pending",
-        client_request_id: requestId,
-      })
-      .select("id, title, description, due_date, status, created_at")
-      .single();
+  update_profile: {
+    name: "update_profile",
+    description: "Update permitted fields on the student's profile. Requires confirmation.",
+    inputSchema: updateProfileActionSchema,
+    requiresAuth: true,
+    requiresConfirmation: true,
+    async execute(rawParams, ctx) {
+      const parsed = profileUpdateSchema.safeParse(rawParams);
+      if (!parsed.success) {
+        return {
+          success: false,
+          action: "update_profile",
+          spokenSummary: parsed.error.issues[0]?.message ?? "Those details failed validation.",
+          verified: false,
+          error: parsed.error.issues[0]?.message,
+        };
+      }
+      const ensured = await ensureStudentProfileRow(ctx.supabase, {
+        id: ctx.userId,
+        email: ctx.userEmail,
+        user_metadata: ctx.userMetadata ?? {},
+      });
+      if (!ensured.profile) {
+        return {
+          success: false,
+          action: "update_profile",
+          spokenSummary: "I could not access your profile record in Supabase.",
+          verified: false,
+          error: ensured.error ?? "Missing profile",
+        };
+      }
+      const nextYear = parsed.data.current_academic_year ?? ensured.profile.current_academic_year;
+      const nextDur = parsed.data.course_duration_years ?? ensured.profile.course_duration_years;
+      if (nextYear != null && nextDur != null && nextYear > nextDur) {
+        const msg = `Current academic year (${nextYear}) cannot exceed your course duration of ${nextDur} years.`;
+        return { success: false, action: "update_profile", spokenSummary: msg, verified: false, error: msg };
+      }
 
-    if (insertError || !inserted) {
-      if (insertError?.code === "23505" && requestId) {
+      const { error: updateError } = await ctx.supabase
+        .from("student_profiles")
+        .update(parsed.data)
+        .eq("id", ctx.userId);
+      if (updateError) {
+        return {
+          success: false,
+          action: "update_profile",
+          spokenSummary: formatProfileDatabaseError(updateError),
+          verified: false,
+          error: updateError.message,
+        };
+      }
+
+      const { data: verifiedRow, error: verifyError } = await ctx.supabase
+        .from("student_profiles")
+        .select("*")
+        .eq("id", ctx.userId)
+        .single();
+      if (verifyError || !verifiedRow) {
+        return {
+          success: false,
+          action: "update_profile",
+          spokenSummary: "The update was sent, though I could not verify it in Supabase.",
+          verified: false,
+        };
+      }
+
+      const mismatches = verifyProfileFieldsMatch(
+        parsed.data as Record<string, unknown>,
+        verifiedRow as Record<string, unknown>
+      );
+      if (mismatches.length > 0) {
+        return {
+          success: false,
+          action: "update_profile",
+          spokenSummary: "The saved profile values did not match when I verified them.",
+          verified: false,
+        };
+      }
+
+      const descriptions = Object.entries(parsed.data).map(([k, v]) =>
+        formatFieldValueForSpeech(k, v)
+      );
+      return {
+        success: true,
+        action: "update_profile",
+        spokenSummary: `Done. I have updated your ${descriptions.join(", ")} and verified it in your profile.`,
+        verified: true,
+        data: { profile: verifiedRow },
+      };
+    },
+  },
+
+  // --- Resume & Career ---
+  analyze_resume: {
+    name: "analyze_resume",
+    description: "Run a real Gemini AI evaluation on the student's primary saved resume.",
+    inputSchema: emptySchema,
+    requiresAuth: true,
+    requiresConfirmation: false,
+    async execute(_params, ctx) {
+      const { data: resume } = await ctx.supabase
+        .from("resumes")
+        .select("id, title, content")
+        .eq("user_id", ctx.userId)
+        .order("is_primary", { ascending: false })
+        .order("updated_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      if (!resume) {
+        return {
+          success: false,
+          action: "analyze_resume",
+          spokenSummary:
+            "You do not have a saved resume yet. I am opening Resume and Career so you can create one first.",
+          verified: false,
+          navigateTo: "/modules/resume-career",
+        };
+      }
+
+      const plainText = resumeContentToPlainText(resume.content as ResumeContent);
+      if (plainText.length < 25) {
+        return {
+          success: false,
+          action: "analyze_resume",
+          spokenSummary: "Your resume needs a bit more detail before I can evaluate it accurately.",
+          verified: false,
+          navigateTo: "/modules/resume-career",
+        };
+      }
+
+      try {
+        const schema = z.object({
+          overall_score: z.number().int().min(0).max(100),
+          summary: z.string(),
+          recommendations: z.array(z.string()),
+        });
+        const { data: analysis, model } = await generateStructuredJson({
+          systemInstruction:
+            "Evaluate ONLY the actual student resume below. Never fabricate qualifications. Return JSON with overall_score (0-100), concise summary, and 1-3 actionable recommendations.",
+          prompt: `Resume "${resume.title}":\n${plainText}`,
+          schema,
+        });
+
+        await ctx.supabase.from("resume_analyses").insert({
+          user_id: ctx.userId,
+          resume_id: resume.id,
+          overall_score: analysis.overall_score,
+          summary: analysis.summary,
+          recommendations: analysis.recommendations,
+          model_used: model,
+        });
+
+        const topTip = analysis.recommendations[0] ? ` Top recommendation: ${analysis.recommendations[0]}` : "";
+        return {
+          success: true,
+          action: "analyze_resume",
+          spokenSummary: `I analyzed your resume, "${resume.title}". It scored ${analysis.overall_score} out of 100.${topTip}`,
+          verified: true,
+          navigateTo: "/modules/resume-career",
+        };
+      } catch (e) {
+        const msg = e instanceof GeminiStructuredError ? e.userMessage : "Resume analysis failed.";
+        return { success: false, action: "analyze_resume", spokenSummary: msg, verified: false };
+      }
+    },
+  },
+
+  analyze_skill_gaps: {
+    name: "analyze_skill_gaps",
+    description: "Analyze skill gaps for a target career role against the student's verified profile and resume.",
+    inputSchema: skillGapActionSchema,
+    requiresAuth: true,
+    requiresConfirmation: false,
+    async execute(rawParams, ctx) {
+      const { target_role } = rawParams as z.infer<typeof skillGapActionSchema>;
+      const ensured = await ensureStudentProfileRow(ctx.supabase, {
+        id: ctx.userId,
+        email: ctx.userEmail,
+        user_metadata: ctx.userMetadata ?? {},
+      });
+      const skills = ensured.profile?.skills ?? [];
+
+      try {
+        const schema = z.object({
+          required_skills: z.array(z.string()),
+          strengths: z.array(z.string()),
+          skill_gaps: z.array(z.string()),
+        });
+        const { data: res, model } = await generateStructuredJson({
+          systemInstruction:
+            "Compare industry skills for the target role against ONLY the student's actual verified skills. Never invent skills. Return JSON with required_skills, strengths, skill_gaps.",
+          prompt: `Target Role: ${target_role}\nVerified Skills: ${skills.join(", ") || "(none recorded yet)"}`,
+          schema,
+        });
+
+        await ctx.supabase.from("skill_gap_analyses").insert({
+          user_id: ctx.userId,
+          target_role,
+          required_skills: res.required_skills,
+          current_skills: skills,
+          strengths: res.strengths,
+          skill_gaps: res.skill_gaps,
+          model_used: model,
+        });
+
+        const gapsSpoken =
+          res.skill_gaps.length > 0
+            ? `Key skill gaps to focus on include ${res.skill_gaps.slice(0, 4).join(", ")}.`
+            : "Your current skills cover the core requirements well.";
+        return {
+          success: true,
+          action: "analyze_skill_gaps",
+          spokenSummary: `I saved your skill gap analysis for ${target_role}. ${gapsSpoken}`,
+          verified: true,
+          navigateTo: "/modules/resume-career",
+        };
+      } catch (e) {
+        const msg = e instanceof GeminiStructuredError ? e.userMessage : "Skill gap analysis failed.";
+        return { success: false, action: "analyze_skill_gaps", spokenSummary: msg, verified: false };
+      }
+    },
+  },
+
+  // --- Learning Hub ---
+  get_learning_progress: {
+    name: "get_learning_progress",
+    description: "Retrieve the student's real learning progress and active goals from Supabase.",
+    inputSchema: emptySchema,
+    requiresAuth: true,
+    requiresConfirmation: false,
+    async execute(_params, ctx) {
+      const [progRes, goalsRes] = await Promise.all([
+        ctx.supabase.from("learning_progress").select("status, progress_percent").eq("user_id", ctx.userId),
+        ctx.supabase.from("learning_goals").select("status").eq("user_id", ctx.userId),
+      ]);
+      if (progRes.error) {
+        return {
+          success: false,
+          action: "get_learning_progress",
+          spokenSummary: "I could not read your learning progress yet. Ensure the Phase 2 migration is applied.",
+          verified: false,
+        };
+      }
+      const items = progRes.data ?? [];
+      const done = items.filter((i) => i.status === "completed").length;
+      const active = items.filter((i) => i.status === "in_progress").length;
+      const avg = items.length > 0 ? Math.round(items.reduce((s, i) => s + Number(i.progress_percent ?? 0), 0) / items.length) : 0;
+      const activeGoals = (goalsRes.data ?? []).filter((g) => g.status === "active").length;
+
+      return {
+        success: true,
+        action: "get_learning_progress",
+        spokenSummary:
+          items.length === 0
+            ? "You have no items in your learning plan yet. Open the Learning Hub to add verified resources."
+            : `You have ${items.length} learning items: ${done} completed, ${active} in progress, averaging ${avg} percent completion, with ${activeGoals} active goals.`,
+        verified: true,
+        navigateTo: "/modules/learning",
+      };
+    },
+  },
+
+  recommend_next_learning: {
+    name: "recommend_next_learning",
+    description: "Suggest what the student should learn next using verified catalog resources and profile gaps.",
+    inputSchema: emptySchema,
+    requiresAuth: true,
+    requiresConfirmation: false,
+    async execute(_params, ctx) {
+      const ensured = await ensureStudentProfileRow(ctx.supabase, {
+        id: ctx.userId,
+        email: ctx.userEmail,
+        user_metadata: ctx.userMetadata ?? {},
+      });
+      const { data: catalog } = await ctx.supabase
+        .from("learning_resources")
+        .select("title, provider, difficulty, skill_tags")
+        .is("user_id", null)
+        .limit(20);
+      if (!catalog || catalog.length === 0) {
+        return {
+          success: false,
+          action: "recommend_next_learning",
+          spokenSummary: "No verified learning catalog resources are loaded yet.",
+          verified: false,
+        };
+      }
+      try {
+        const schema = z.object({ spoken_advice: z.string().min(5).max(300) });
+        const { data } = await generateStructuredJson({
+          systemInstruction:
+            "Recommend 1 or 2 exact resources from the catalog below in 1-2 concise British English sentences. Never invent courses.",
+          prompt: `Skills: ${(ensured.profile?.skills ?? []).join(", ")}\nGoals: ${ensured.profile?.career_goals ?? ""}\nCatalog:\n${catalog.map((r) => `- ${r.title} (${r.provider}, ${r.difficulty})`).join("\n")}`,
+          schema,
+        });
+        return {
+          success: true,
+          action: "recommend_next_learning",
+          spokenSummary: data.spoken_advice,
+          verified: true,
+          navigateTo: "/modules/learning",
+        };
+      } catch (e) {
+        return {
+          success: false,
+          action: "recommend_next_learning",
+          spokenSummary: e instanceof GeminiStructuredError ? e.userMessage : "Could not generate a recommendation right now.",
+          verified: false,
+        };
+      }
+    },
+  },
+
+  add_learning_resource: {
+    name: "add_learning_resource",
+    description: "Add a topic or external resource to the student's learning plan. Requires confirmation.",
+    inputSchema: addLearningActionSchema,
+    requiresAuth: true,
+    requiresConfirmation: true,
+    async execute(rawParams, ctx) {
+      const p = rawParams as z.infer<typeof addLearningActionSchema>;
+      const { data, error } = await ctx.supabase
+        .from("learning_progress")
+        .insert({
+          user_id: ctx.userId,
+          title: p.title,
+          topic: p.topic ?? null,
+          external_url: p.external_url ?? null,
+          status: "planned",
+          progress_percent: 0,
+        })
+        .select("id, title")
+        .single();
+      if (error || !data) {
+        return {
+          success: false,
+          action: "add_learning_resource",
+          spokenSummary: "I could not add that item to your learning plan right now.",
+          verified: false,
+        };
+      }
+      return {
+        success: true,
+        action: "add_learning_resource",
+        spokenSummary: `Done. I have added "${data.title}" to your learning plan and verified it.`,
+        verified: true,
+        navigateTo: "/modules/learning",
+      };
+    },
+  },
+
+  // --- Projects, GitHub & Portfolio ---
+  create_project: {
+    name: "create_project",
+    description: "Create a new project in the student's Supabase projects table. Requires confirmation.",
+    inputSchema: createProjectActionSchema,
+    requiresAuth: true,
+    requiresConfirmation: true,
+    async execute(rawParams, ctx) {
+      const p = rawParams as z.infer<typeof createProjectActionSchema>;
+      const { data: inserted, error } = await ctx.supabase
+        .from("student_projects")
+        .insert({
+          user_id: ctx.userId,
+          title: p.title,
+          short_summary: p.short_summary ?? null,
+          category: p.category ?? "Web Application",
+          tech_stack: p.tech_stack ?? [],
+          status: "in_progress",
+          show_in_portfolio: true,
+        })
+        .select("id, title")
+        .single();
+      if (error || !inserted) {
+        return {
+          success: false,
+          action: "create_project",
+          spokenSummary: "I could not save that project to Supabase right now.",
+          verified: false,
+        };
+      }
+      const { data: check } = await ctx.supabase
+        .from("student_projects")
+        .select("id, title")
+        .eq("id", inserted.id)
+        .eq("user_id", ctx.userId)
+        .single();
+      if (!check) {
+        return {
+          success: false,
+          action: "create_project",
+          spokenSummary: "The project request was sent, though I could not verify it.",
+          verified: false,
+        };
+      }
+      return {
+        success: true,
+        action: "create_project",
+        spokenSummary: `Done. I have created and verified your project, "${check.title}".`,
+        verified: true,
+        navigateTo: "/modules/projects",
+      };
+    },
+  },
+
+  list_github_repos: {
+    name: "list_github_repos",
+    description: "Retrieve the student's real GitHub repositories via the connected OAuth account.",
+    inputSchema: emptySchema,
+    requiresAuth: true,
+    requiresConfirmation: false,
+    async execute(_params, ctx) {
+      if (!isGitHubOAuthConfigured()) {
+        return {
+          success: false,
+          action: "list_github_repos",
+          spokenSummary:
+            "GitHub OAuth is not configured on the server yet. Opening Projects so you can review the setup requirements.",
+          verified: false,
+          navigateTo: "/modules/projects?tab=github",
+        };
+      }
+      const token = await getDecryptedGitHubToken(ctx.userId);
+      if (!token) {
+        return {
+          success: false,
+          action: "list_github_repos",
+          spokenSummary:
+            "Your GitHub account is not connected yet. Opening the GitHub tab so you can authorize access securely.",
+          verified: false,
+          navigateTo: "/modules/projects?tab=github",
+        };
+      }
+      const reposRes = await githubFetch<GitHubApiRepo[]>("/user/repos?sort=updated&per_page=10", token);
+      if (!reposRes.ok) {
+        return { success: false, action: "list_github_repos", spokenSummary: reposRes.error, verified: false };
+      }
+      const names = reposRes.data.slice(0, 5).map((r) => r.name);
+      return {
+        success: true,
+        action: "list_github_repos",
+        spokenSummary:
+          names.length === 0
+            ? "I connected to GitHub, but found no repositories on your account."
+            : `I found ${reposRes.data.length} recent repositories, including ${names.join(", ")}.`,
+        verified: true,
+        navigateTo: "/modules/projects?tab=github",
+      };
+    },
+  },
+
+  analyze_github_repo: {
+    name: "analyze_github_repo",
+    description: "Analyze one of the student's selected GitHub repositories using real metadata and Gemini.",
+    inputSchema: analyzeGitHubRepoActionSchema,
+    requiresAuth: true,
+    requiresConfirmation: false,
+    async execute(rawParams, ctx) {
+      const { repo_name } = rawParams as z.infer<typeof analyzeGitHubRepoActionSchema>;
+      const { data: repos } = await ctx.supabase
+        .from("github_selected_repos")
+        .select("*")
+        .eq("user_id", ctx.userId)
+        .order("updated_at", { ascending: false });
+
+      if (!repos || repos.length === 0) {
+        return {
+          success: false,
+          action: "analyze_github_repo",
+          spokenSummary:
+            "You have not selected any GitHub repositories yet. Opening the GitHub tab so you can choose one.",
+          verified: false,
+          navigateTo: "/modules/projects?tab=github",
+        };
+      }
+
+      const target = repo_name
+        ? repos.find(
+            (r) =>
+              r.name.toLowerCase().includes(repo_name.toLowerCase()) ||
+              r.full_name.toLowerCase().includes(repo_name.toLowerCase())
+          )
+        : repos[0];
+
+      if (!target) {
+        return {
+          success: false,
+          action: "analyze_github_repo",
+          spokenSummary: `I could not find a selected repository matching "${repo_name}".`,
+          verified: false,
+        };
+      }
+
+      const token = await getDecryptedGitHubToken(ctx.userId);
+      if (!token) {
+        return {
+          success: false,
+          action: "analyze_github_repo",
+          spokenSummary: "Please reconnect GitHub before running repository analysis.",
+          verified: false,
+          navigateTo: "/modules/projects?tab=github",
+        };
+      }
+
+      const langsRes = await githubFetch<Record<string, number>>(`/repos/${target.full_name}/languages`, token);
+      const languages = langsRes.ok ? Object.keys(langsRes.data) : [];
+      try {
+        const schema = z.object({ summary: z.string().min(10).max(500) });
+        const { data } = await generateStructuredJson({
+          systemInstruction:
+            "Write a factual 1-2 sentence portfolio summary using strictly the provided repo metadata.",
+          prompt: `Repo: ${target.full_name}\nDesc: ${target.description ?? "(none)"}\nLanguages: ${languages.join(", ")}`,
+          schema,
+        });
+        await ctx.supabase
+          .from("github_selected_repos")
+          .update({ ai_summary: data.summary, analyzed_at: new Date().toISOString() })
+          .eq("id", target.id)
+          .eq("user_id", ctx.userId);
+        return {
+          success: true,
+          action: "analyze_github_repo",
+          spokenSummary: `Analysis complete for ${target.name}. ${data.summary}`,
+          verified: true,
+          navigateTo: "/modules/projects?tab=github",
+        };
+      } catch (e) {
+        return {
+          success: false,
+          action: "analyze_github_repo",
+          spokenSummary: e instanceof GeminiStructuredError ? e.userMessage : "Repository analysis failed.",
+          verified: false,
+        };
+      }
+    },
+  },
+
+  update_portfolio: {
+    name: "update_portfolio",
+    description: "Update portfolio headline, bio, or public visibility. Requires confirmation before saving or publishing.",
+    inputSchema: updatePortfolioActionSchema,
+    requiresAuth: true,
+    requiresConfirmation: true,
+    async execute(rawParams, ctx) {
+      const p = rawParams as z.infer<typeof updatePortfolioActionSchema>;
+      const { data: existing } = await ctx.supabase
+        .from("portfolio_settings")
+        .select("slug")
+        .eq("user_id", ctx.userId)
+        .maybeSingle();
+      const slug =
+        existing?.slug ??
+        `${(ctx.userEmail?.split("@")[0] ?? "student").toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 20)}-${ctx.userId.replace(/-/g, "").slice(0, 6)}`;
+
+      const { data, error } = await ctx.supabase
+        .from("portfolio_settings")
+        .upsert({ user_id: ctx.userId, slug, ...p }, { onConflict: "user_id" })
+        .select("slug, is_public")
+        .single();
+      if (error || !data) {
+        return {
+          success: false,
+          action: "update_portfolio",
+          spokenSummary: "I could not update your portfolio settings in Supabase.",
+          verified: false,
+        };
+      }
+      return {
+        success: true,
+        action: "update_portfolio",
+        spokenSummary: `Done. Your portfolio settings have been updated and verified. Visibility is currently ${data.is_public ? "public" : "private"}.`,
+        verified: true,
+        navigateTo: "/modules/projects?tab=portfolio",
+      };
+    },
+  },
+
+  // --- Productivity ---
+  create_task: {
+    name: "create_task",
+    description: "Create a new personal task in Supabase. Requires confirmation.",
+    inputSchema: taskCreateSchema,
+    requiresAuth: true,
+    requiresConfirmation: true,
+    async execute(rawParams, ctx) {
+      const params = rawParams as z.infer<typeof taskCreateSchema>;
+      const requestId = params.client_request_id ?? ctx.clientRequestId ?? null;
+      if (requestId) {
         const { data: existing } = await ctx.supabase
           .from("tasks")
-          .select("id, title, description, due_date, status, created_at")
+          .select("id, title, due_date, status")
           .eq("user_id", ctx.userId)
           .eq("client_request_id", requestId)
           .maybeSingle();
@@ -413,93 +858,160 @@ const createTaskAction: JarvisActionDefinition<typeof taskCreateSchema> = {
         }
       }
 
+      const { data: inserted, error: insertError } = await ctx.supabase
+        .from("tasks")
+        .insert({
+          user_id: ctx.userId,
+          title: params.title,
+          description: params.description ?? null,
+          due_date: params.due_date ?? null,
+          status: "pending",
+          client_request_id: requestId,
+        })
+        .select("id, title, due_date, status")
+        .single();
+
+      if (insertError || !inserted) {
+        return {
+          success: false,
+          action: "create_task",
+          spokenSummary: "I could not save that task to Supabase right now.",
+          verified: false,
+          error: insertError?.message,
+        };
+      }
+
+      const { data: verifiedRow, error: verifyError } = await ctx.supabase
+        .from("tasks")
+        .select("id, title, due_date, status")
+        .eq("id", inserted.id)
+        .eq("user_id", ctx.userId)
+        .single();
+
+      if (verifyError || !verifiedRow || verifiedRow.title !== params.title) {
+        return {
+          success: false,
+          action: "create_task",
+          spokenSummary: "The task request was sent, though I could not verify it in Supabase.",
+          verified: false,
+        };
+      }
+
+      const dueNote = verifiedRow.due_date ? ` due on ${verifiedRow.due_date}` : "";
       return {
-        success: false,
+        success: true,
         action: "create_task",
-        spokenSummary: "I could not save that task to Supabase right now.",
-        verified: false,
-        error: insertError?.message ?? "Insert failed",
+        spokenSummary: `Done. I have saved and verified your task, "${verifiedRow.title}"${dueNote}.`,
+        verified: true,
+        data: { task: verifiedRow },
       };
-    }
+    },
+  },
 
-    // Verify persisted task row with a fresh read and confirm title matches
-    const { data: verifiedRow, error: verifyError } = await ctx.supabase
-      .from("tasks")
-      .select("id, title, description, due_date, status")
-      .eq("id", inserted.id)
-      .eq("user_id", ctx.userId)
-      .single();
-
-    if (verifyError || !verifiedRow || verifiedRow.title !== params.title) {
+  get_pending_tasks: {
+    name: "get_pending_tasks",
+    description: "List the student's real pending or in-progress tasks.",
+    inputSchema: emptySchema,
+    requiresAuth: true,
+    requiresConfirmation: false,
+    async execute(_params, ctx) {
+      const { data, error } = await ctx.supabase
+        .from("tasks")
+        .select("title, status, due_date")
+        .eq("user_id", ctx.userId)
+        .neq("status", "completed")
+        .order("due_date", { ascending: true, nullsFirst: false })
+        .limit(10);
+      if (error) {
+        return { success: false, action: "get_pending_tasks", spokenSummary: "I could not load your tasks right now.", verified: false };
+      }
+      const rows = data ?? [];
+      if (rows.length === 0) {
+        return { success: true, action: "get_pending_tasks", spokenSummary: "You have no pending tasks right now.", verified: true };
+      }
+      const sample = rows.slice(0, 4).map((t) => t.title).join(", ");
       return {
-        success: false,
-        action: "create_task",
+        success: true,
+        action: "get_pending_tasks",
+        spokenSummary: `You have ${rows.length} open tasks. Top items: ${sample}.`,
+        verified: true,
+        navigateTo: "/modules/productivity",
+      };
+    },
+  },
+
+  get_upcoming_deadlines: {
+    name: "get_upcoming_deadlines",
+    description: "Report overdue and upcoming dated task deadlines.",
+    inputSchema: emptySchema,
+    requiresAuth: true,
+    requiresConfirmation: false,
+    async execute(_params, ctx) {
+      const todayIso = new Date().toISOString().slice(0, 10);
+      const { data, error } = await ctx.supabase
+        .from("tasks")
+        .select("title, due_date, status")
+        .eq("user_id", ctx.userId)
+        .neq("status", "completed")
+        .not("due_date", "is", null)
+        .order("due_date", { ascending: true })
+        .limit(10);
+      if (error) {
+        return { success: false, action: "get_upcoming_deadlines", spokenSummary: "Could not read your deadlines right now.", verified: false };
+      }
+      const rows = data ?? [];
+      if (rows.length === 0) {
+        return { success: true, action: "get_upcoming_deadlines", spokenSummary: "You have no upcoming dated deadlines.", verified: true };
+      }
+      const overdue = rows.filter((r) => r.due_date && r.due_date < todayIso).length;
+      const next = rows[0]!;
+      return {
+        success: true,
+        action: "get_upcoming_deadlines",
         spokenSummary:
-          "The task request was sent, though I could not verify that it was saved in Supabase.",
-        verified: false,
-        error: verifyError?.message ?? "Verification read failed",
+          overdue > 0
+            ? `You have ${overdue} overdue deadline${overdue === 1 ? "" : "s"} and ${rows.length} dated tasks in total. Next up is "${next.title}" due ${next.due_date}.`
+            : `Your next deadline is "${next.title}" due ${next.due_date}, with ${rows.length} upcoming in total.`,
+        verified: true,
+        navigateTo: "/modules/productivity?tab=deadlines",
       };
-    }
+    },
+  },
 
-    const dueNote = verifiedRow.due_date ? ` due on ${verifiedRow.due_date}` : "";
-    return {
-      success: true,
-      action: "create_task",
-      spokenSummary: `Done. I have saved and verified your task, "${verifiedRow.title}"${dueNote}.`,
-      verified: true,
-      data: { task: verifiedRow },
-    };
-  },
-};
+  start_focus_session: makeNavAction(
+    "start_focus_session",
+    "Navigate to the Productivity Focus Timer and start a live focus session.",
+    "/modules/productivity?tab=focus&autostart=1",
+    "Opening your focus timer and starting the session now."
+  ),
 
-export interface RegisteredJarvisAction {
-  name: JarvisActionName;
-  description: string;
-  inputSchema: z.ZodTypeAny;
-  requiresAuth: boolean;
-  requiresConfirmation: boolean;
-  execute: (
-    params: unknown,
-    ctx: ActionExecutionContext
-  ) => Promise<JarvisActionResult>;
-}
-
-export const JARVIS_ACTION_REGISTRY: Record<
-  JarvisActionName,
-  RegisteredJarvisAction
-> = {
-  navigate_dashboard: {
-    ...navigateDashboardAction,
-    execute: (params, ctx) =>
-      navigateDashboardAction.execute(params as z.infer<typeof emptySchema>, ctx),
-  },
-  navigate_profile: {
-    ...navigateProfileAction,
-    execute: (params, ctx) =>
-      navigateProfileAction.execute(params as z.infer<typeof emptySchema>, ctx),
-  },
-  navigate_settings: {
-    ...navigateSettingsAction,
-    execute: (params, ctx) =>
-      navigateSettingsAction.execute(params as z.infer<typeof emptySchema>, ctx),
-  },
-  get_profile: {
-    ...getProfileAction,
-    execute: (params, ctx) =>
-      getProfileAction.execute(params as z.infer<typeof emptySchema>, ctx),
-  },
-  update_profile: {
-    ...updateProfileAction,
-    execute: (params, ctx) =>
-      updateProfileAction.execute(
-        params as z.infer<typeof updateProfileActionSchema>,
-        ctx
-      ),
-  },
-  create_task: {
-    ...createTaskAction,
-    execute: (params, ctx) =>
-      createTaskAction.execute(params as z.infer<typeof taskCreateSchema>, ctx),
+  get_productivity_progress: {
+    name: "get_productivity_progress",
+    description: "Report actual completed tasks and recorded focus minutes.",
+    inputSchema: emptySchema,
+    requiresAuth: true,
+    requiresConfirmation: false,
+    async execute(_params, ctx) {
+      const [tasksRes, focusRes] = await Promise.all([
+        ctx.supabase.from("tasks").select("status").eq("user_id", ctx.userId),
+        ctx.supabase.from("focus_sessions").select("actual_seconds, status").eq("user_id", ctx.userId),
+      ]);
+      const tasks = tasksRes.data ?? [];
+      const done = tasks.filter((t) => t.status === "completed").length;
+      const open = tasks.length - done;
+      const focusMins = Math.round(
+        (focusRes.data ?? [])
+          .filter((s) => s.status === "completed")
+          .reduce((sum, s) => sum + Number(s.actual_seconds ?? 0), 0) / 60
+      );
+      return {
+        success: true,
+        action: "get_productivity_progress",
+        spokenSummary: `You have completed ${done} tasks with ${open} remaining, and recorded ${focusMins} minutes of focused work.`,
+        verified: true,
+        navigateTo: "/modules/productivity?tab=focus",
+      };
+    },
   },
 };
 

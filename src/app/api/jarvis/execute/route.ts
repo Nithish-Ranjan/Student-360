@@ -2,16 +2,10 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { handleApiError, requireAuthenticatedUser } from "@/lib/security/auth";
 import { JARVIS_ACTION_REGISTRY } from "@/lib/jarvis/action-registry";
+import { JARVIS_ACTION_NAMES } from "@/types/jarvis";
 
 const executeBodySchema = z.object({
-  action: z.enum([
-    "navigate_dashboard",
-    "navigate_profile",
-    "navigate_settings",
-    "get_profile",
-    "update_profile",
-    "create_task",
-  ]),
+  action: z.enum(JARVIS_ACTION_NAMES),
   parameters: z.record(z.unknown()).default({}),
   confirmed: z.boolean().default(false),
   clientRequestId: z.string().trim().max(100).optional(),

@@ -5,7 +5,6 @@ import {
   CheckCircle2,
   CheckSquare,
   GraduationCap,
-  Settings,
   Sparkles,
   UserCircle,
 } from "lucide-react";
@@ -39,12 +38,17 @@ export default async function DashboardPage() {
   const supabase = await createClient();
   const { data: taskRows } = await supabase
     .from("tasks")
-    .select("id, user_id, title, description, due_date, status, client_request_id, created_at, updated_at")
+    .select("*")
     .eq("user_id", userId)
+    .order("due_date", { ascending: true, nullsFirst: false })
     .order("created_at", { ascending: false })
-    .limit(5);
+    .limit(8);
 
   const tasks = (taskRows ?? []) as StudentTask[];
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const upcomingDeadlines = tasks.filter(
+    (t) => t.status !== "completed" && Boolean(t.due_date)
+  );
 
   return (
     <AppShell userName={profile.full_name} userEmail={userEmail}>
@@ -53,7 +57,7 @@ export default async function DashboardPage() {
         <section className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-2 border-b border-border-subtle">
           <div>
             <p className="text-xs font-semibold uppercase tracking-[0.14em] text-gold-hover">
-              Personal Workspace · Phase 1
+              Personal Workspace · Phase 2
             </p>
             <h1 className="mt-1.5 font-display text-[30px] sm:text-[34px] font-medium text-ink tracking-[-0.025em] leading-tight">
               {getTimeGreeting()}, {firstName}
@@ -252,79 +256,108 @@ export default async function DashboardPage() {
                     <CheckSquare className="h-4.5 w-4.5" />
                   </span>
                   <div>
-                    <CardTitle>Recent tasks</CardTitle>
-                    <CardDescription>Backed by Phase 1 Supabase table</CardDescription>
+                    <CardTitle>Recent tasks &amp; deadlines</CardTitle>
+                    <CardDescription>Backed by Supabase</CardDescription>
                   </div>
                 </div>
+                <Link href="/modules/productivity" className="text-xs font-semibold text-emerald hover:underline">
+                  Manage all
+                </Link>
               </CardHeader>
               <CardContent>
                 {tasks.length > 0 ? (
                   <ul className="divide-y divide-border-subtle">
-                    {tasks.map((task) => (
-                      <li key={task.id} className="py-2.5 flex items-start justify-between gap-3">
-                        <div className="min-w-0">
-                          <p className="text-sm font-medium text-ink truncate">
-                            {task.title}
-                          </p>
-                          <p className="text-xs text-ink-muted">
-                            Added {formatShortDate(task.created_at)}
-                            {task.due_date ? ` · Due ${task.due_date}` : ""}
-                          </p>
-                        </div>
-                        <Badge variant="neutral" className="capitalize shrink-0">
-                          {task.status.replaceAll("_", " ")}
-                        </Badge>
-                      </li>
-                    ))}
+                    {tasks.slice(0, 5).map((task) => {
+                      const overdue =
+                        task.status !== "completed" &&
+                        Boolean(task.due_date && task.due_date < todayIso);
+                      return (
+                        <li key={task.id} className="py-2.5 flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <p className="text-sm font-medium text-ink truncate">
+                              {task.title}
+                            </p>
+                            <p className="text-xs text-ink-muted">
+                              {task.due_date ? `Due ${task.due_date}` : `Added ${formatShortDate(task.created_at)}`}
+                            </p>
+                          </div>
+                          <Badge
+                            variant={overdue ? "danger" : "neutral"}
+                            className="capitalize shrink-0"
+                          >
+                            {overdue ? "Overdue" : task.status.replaceAll("_", " ")}
+                          </Badge>
+                        </li>
+                      );
+                    })}
                   </ul>
                 ) : (
                   <EmptyState
                     icon={<CheckSquare className="h-5 w-5" />}
                     title="No tasks saved yet"
-                    description='Ask JARVIS to "create a task" by voice to verify end-to-end task persistence. The full Productivity module arrives in Phase 2.'
+                    description='Ask JARVIS to "create a task" by voice or open Productivity to plan your deadlines.'
                     className="py-7"
                   />
+                )}
+                {upcomingDeadlines.length > 0 && (
+                  <p className="mt-3 pt-3 border-t border-border-subtle text-xs text-ink-muted">
+                    {upcomingDeadlines.length} active dated{" "}
+                    {upcomingDeadlines.length === 1 ? "deadline" : "deadlines"} tracked.
+                  </p>
                 )}
               </CardContent>
             </Card>
           </div>
         </div>
 
-        {/* Quick navigation strip */}
-        <section className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <Link href="/profile" className="group">
+        {/* Quick navigation strip — Phase 2 workspaces */}
+        <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <Link href="/modules/resume-career" className="group">
             <Card className="h-full hover:border-emerald-border transition-colors">
               <CardContent className="p-5 flex items-center justify-between gap-3">
                 <div className="space-y-1">
-                  <p className="text-sm font-semibold text-ink">My Profile</p>
+                  <p className="text-sm font-semibold text-ink">Resume &amp; Career</p>
                   <p className="text-xs text-ink-muted">
-                    Update academic info, skills &amp; career goals
+                    Builder, AI review, JD matcher &amp; skill gaps
                   </p>
                 </div>
                 <ArrowRight className="h-4 w-4 text-ink-subtle group-hover:text-emerald transition-colors shrink-0" />
               </CardContent>
             </Card>
           </Link>
-          <Link href="/settings" className="group">
+          <Link href="/modules/learning" className="group">
             <Card className="h-full hover:border-emerald-border transition-colors">
               <CardContent className="p-5 flex items-center justify-between gap-3">
                 <div className="space-y-1">
-                  <p className="text-sm font-semibold text-ink">Settings &amp; Security</p>
+                  <p className="text-sm font-semibold text-ink">Learning Hub</p>
                   <p className="text-xs text-ink-muted">
-                    Privacy, permissions &amp; password recovery
+                    Roadmaps, progress &amp; verified resources
                   </p>
                 </div>
-                <Settings className="h-4 w-4 text-ink-subtle group-hover:text-emerald transition-colors shrink-0" />
+                <ArrowRight className="h-4 w-4 text-ink-subtle group-hover:text-emerald transition-colors shrink-0" />
               </CardContent>
             </Card>
           </Link>
-          <Link href="/modules/higher-education" className="group">
+          <Link href="/modules/projects" className="group">
             <Card className="h-full hover:border-emerald-border transition-colors">
               <CardContent className="p-5 flex items-center justify-between gap-3">
                 <div className="space-y-1">
-                  <p className="text-sm font-semibold text-ink">Upcoming Modules</p>
+                  <p className="text-sm font-semibold text-ink">Projects &amp; Portfolio</p>
                   <p className="text-xs text-ink-muted">
-                    Preview Phase 2 &amp; Phase 3 roadmap destinations
+                    GitHub OAuth &amp; public portfolio
+                  </p>
+                </div>
+                <ArrowRight className="h-4 w-4 text-ink-subtle group-hover:text-emerald transition-colors shrink-0" />
+              </CardContent>
+            </Card>
+          </Link>
+          <Link href="/modules/productivity" className="group">
+            <Card className="h-full hover:border-emerald-border transition-colors">
+              <CardContent className="p-5 flex items-center justify-between gap-3">
+                <div className="space-y-1">
+                  <p className="text-sm font-semibold text-ink">Productivity</p>
+                  <p className="text-xs text-ink-muted">
+                    Tasks, deadlines, schedule &amp; focus timer
                   </p>
                 </div>
                 <ArrowRight className="h-4 w-4 text-ink-subtle group-hover:text-emerald transition-colors shrink-0" />

@@ -65,7 +65,7 @@ export function AppShell({
       {SIDEBAR_NAV_ITEMS.map((item) => {
         const Icon = ICON_MAP[item.iconKey];
         const active = isActive(item.href);
-        const isFuture = item.phase > 1;
+        const isFuture = !item.implemented;
 
         return (
           <Link

@@ -14,6 +14,7 @@ export interface NavItem {
     | "productivity"
     | "profile";
   phase: 1 | 2 | 3;
+  implemented: boolean;
   description: string;
 }
 
@@ -23,13 +24,15 @@ export const SIDEBAR_NAV_ITEMS: NavItem[] = [
     href: "/dashboard",
     iconKey: "dashboard",
     phase: 1,
+    implemented: true,
     description: "Your personal academic overview and profile summary.",
   },
   {
     label: "Scholarships & Opportunities",
     href: "/modules/scholarships",
     iconKey: "scholarships",
-    phase: 2,
+    phase: 3,
+    implemented: false,
     description: "Curated scholarships, fellowships, and grant deadlines matched to your degree.",
   },
   {
@@ -37,27 +40,31 @@ export const SIDEBAR_NAV_ITEMS: NavItem[] = [
     href: "/modules/resume-career",
     iconKey: "career",
     phase: 2,
-    description: "Structured resume builder, career milestones, and application tracking.",
+    implemented: true,
+    description: "Structured resume builder, AI analysis, job description matcher, and skill gap analysis.",
   },
   {
     label: "Projects & Portfolio",
     href: "/modules/projects",
     iconKey: "projects",
     phase: 2,
-    description: "Document engineering, design, and academic projects in a clean portfolio.",
+    implemented: true,
+    description: "Document projects, connect GitHub OAuth repositories, and publish a privacy-controlled portfolio.",
   },
   {
     label: "Learning Hub",
     href: "/modules/learning",
     iconKey: "learning",
     phase: 2,
-    description: "Skill roadmaps, coursework checkpoints, and self-paced learning plans.",
+    implemented: true,
+    description: "Verified external resources, learning paths, progress tracking, and personalized next steps.",
   },
   {
     label: "Research & Innovation",
     href: "/modules/research",
     iconKey: "research",
     phase: 3,
+    implemented: false,
     description: "Literature notes, publication drafts, and faculty collaboration logs.",
   },
   {
@@ -65,6 +72,7 @@ export const SIDEBAR_NAV_ITEMS: NavItem[] = [
     href: "/modules/higher-education",
     iconKey: "higher-ed",
     phase: 3,
+    implemented: false,
     description: "Eligibility tracking and graduate programme planning built on your academic timeline.",
   },
   {
@@ -72,20 +80,22 @@ export const SIDEBAR_NAV_ITEMS: NavItem[] = [
     href: "/modules/productivity",
     iconKey: "productivity",
     phase: 2,
-    description: "Full planner, deadlines, and deep-work schedules expanding on Phase 1 tasks.",
+    implemented: true,
+    description: "Tasks, priorities, deadlines, daily/weekly schedules, and focused work timer.",
   },
   {
     label: "My Profile & Settings",
     href: "/profile",
     iconKey: "profile",
     phase: 1,
+    implemented: true,
     description: "Manage your personal details, academic timeline, privacy, and security.",
   },
 ];
 
 export function findFutureModule(slug: string): NavItem | undefined {
   return SIDEBAR_NAV_ITEMS.find(
-    (item) => item.phase > 1 && item.href === `/modules/${slug}`
+    (item) => !item.implemented && item.href === `/modules/${slug}`
   );
 }
 

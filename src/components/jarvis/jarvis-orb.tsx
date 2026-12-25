@@ -48,7 +48,7 @@ export function JarvisOrb() {
 
   return (
     <div
-      className="fixed bottom-5 right-5 z-40 flex flex-col items-end gap-2.5 pointer-events-none"
+      className="no-print fixed bottom-5 right-5 z-40 flex flex-col items-end gap-2.5 pointer-events-none"
       aria-live="polite"
     >
       {/* Confirmation prompt only when a mutating action awaits explicit approval */}

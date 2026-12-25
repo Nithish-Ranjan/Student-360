@@ -16,13 +16,40 @@ export type JarvisState =
 
 export type JarvisMode = "authenticated" | "auth_onboarding";
 
-export type JarvisActionName =
-  | "navigate_dashboard"
-  | "navigate_profile"
-  | "navigate_settings"
-  | "get_profile"
-  | "update_profile"
-  | "create_task";
+export const JARVIS_ACTION_NAMES = [
+  // Phase 1 core
+  "navigate_dashboard",
+  "navigate_profile",
+  "navigate_settings",
+  "get_profile",
+  "update_profile",
+  "create_task",
+  // Phase 2 navigation
+  "navigate_resume",
+  "navigate_learning",
+  "navigate_projects",
+  "navigate_portfolio",
+  "navigate_productivity",
+  // Phase 2 Resume & Career
+  "analyze_resume",
+  "analyze_skill_gaps",
+  // Phase 2 Learning Hub
+  "get_learning_progress",
+  "recommend_next_learning",
+  "add_learning_resource",
+  // Phase 2 Projects, GitHub & Portfolio
+  "create_project",
+  "list_github_repos",
+  "analyze_github_repo",
+  "update_portfolio",
+  // Phase 2 Productivity
+  "get_pending_tasks",
+  "get_upcoming_deadlines",
+  "start_focus_session",
+  "get_productivity_progress",
+] as const;
+
+export type JarvisActionName = (typeof JARVIS_ACTION_NAMES)[number];
 
 export interface JarvisActionResult {
   success: boolean;

@@ -39,6 +39,7 @@ export interface StudentProfile {
 }
 
 export type TaskStatus = "pending" | "in_progress" | "completed";
+export type TaskPriority = "low" | "medium" | "high";
 
 export interface StudentTask {
   id: string;
@@ -47,6 +48,10 @@ export interface StudentTask {
   description: string | null;
   due_date: string | null;
   status: TaskStatus;
+  priority?: TaskPriority;
+  category?: string;
+  is_deadline?: boolean;
+  completed_at?: string | null;
   client_request_id: string | null;
   created_at: string;
   updated_at: string;
