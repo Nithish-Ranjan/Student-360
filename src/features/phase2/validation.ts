@@ -143,6 +143,12 @@ export const skillGapRequestSchema = z.object({
     .trim()
     .min(2, "Enter a target career or job role.")
     .max(160),
+  job_description: z
+    .string()
+    .trim()
+    .max(15000)
+    .optional()
+    .nullable(),
 });
 
 // --- LEARNING HUB ---

@@ -12,10 +12,14 @@ import { aiTelemetry } from "../src/lib/ai/telemetry.ts";
 import { CentralAIOrchestrator } from "../src/lib/ai/orchestrator.ts";
 
 describe("Hybrid AI: Local Processing First (0 Gemini tokens)", () => {
-  it("handles known JARVIS navigation, dialog, read, greeting, and simple task commands locally", () => {
+  it("handles known JARVIS navigation, dialog, wake-prefix, hyphenated, and polite command variations locally", () => {
     assert.equal(matchFastPathCommand("hello")?.intent, "reply");
-    assert.equal(matchFastPathCommand("open my resume")?.action, "navigate_resume");
-    assert.equal(matchFastPathCommand("upload my resume")?.action, "open_resume_upload");
+    assert.equal(matchFastPathCommand("Hey JARVIS, upload my resume.")?.action, "open_resume_upload");
+    assert.equal(matchFastPathCommand("Open the resume uploader.")?.action, "open_resume_upload");
+    assert.equal(matchFastPathCommand("Take me to my skill-gap analysis.")?.action, "open_skill_gaps");
+    assert.equal(matchFastPathCommand("Analyze my resume.")?.action, "analyze_resume");
+    assert.equal(matchFastPathCommand("Show my portfolio.")?.action, "navigate_portfolio");
+    assert.equal(matchFastPathCommand("Can you open my resume?")?.action, "navigate_resume");
     assert.equal(matchFastPathCommand("create a new resume")?.action, "open_resume_create");
     assert.equal(matchFastPathCommand("show my learning progress")?.action, "get_learning_progress");
     assert.equal(matchFastPathCommand("list my github repositories")?.action, "list_github_repos");
@@ -31,74 +35,141 @@ describe("Hybrid AI: Local Processing First (0 Gemini tokens)", () => {
     assert.equal(matchFastPathCommand("add Rust and Docker to my profile skills"), null);
   });
 
-  it("extracts skills and parses a real resume text locally without Gemini", () => {
+  it("parses multi-line PDF/DOCX resume structures and preserves unrecognized sections without dropping data", () => {
     const raw = `Aarav Nair
+Computer Science Undergraduate
+Bengaluru, India
 Email: aarav@university.edu | Phone: +91 9876543210
-https://github.com/aarav-nair
+https://github.com/aarav-nair | https://linkedin.com/in/aarav-nair
 Summary
 Undergraduate building full-stack web tools with TypeScript and PostgreSQL.
 Education
-B.Tech Computer Science, NIT Surathkal 2023-2027 GPA 8.9
+NIT Surathkal | 2023 - 2027
+B.Tech Computer Science, CGPA: 8.9
+• Relevant coursework in DBMS and Operating Systems
 Skills
-TypeScript, React, Next.js, Python, SQL, PostgreSQL, Docker
+Languages: TypeScript, Python, SQL
+Frameworks: React, Next.js, Docker
 Projects
-TaskFlow - Student task planner built with Next.js and Supabase`;
+TaskFlow — Student task planner https://github.com/aarav-nair/taskflow
+Tech: Next.js, Supabase, PostgreSQL
+• Built real-time task board used by 120 students
+Internships
+Software Intern at Acme Labs | May 2025 - Jul 2025
+• Reduced API latency by 30% using PostgreSQL indexing
+Certifications
+AWS Cloud Practitioner — Amazon | 2025
+Achievements
+• Finalist at National Hackathon 2025
+Publications
+• Survey of Student Productivity Systems (2025)`;
 
     const parsed = parseResumeTextLocally(raw, "aarav_resume.pdf");
     assert.equal(parsed.content.personal.full_name, "Aarav Nair");
     assert.equal(parsed.content.personal.email, "aarav@university.edu");
     assert.equal(parsed.content.personal.github_url, "https://github.com/aarav-nair");
-    assert.ok(parsed.content.technical_skills.includes("TypeScript"));
-    assert.ok(parsed.content.technical_skills.includes("PostgreSQL"));
-    assert.ok(parsed.content.education.length === 1);
-    assert.ok(parsed.content.projects.length === 1);
+    assert.equal(parsed.content.personal.linkedin_url, "https://linkedin.com/in/aarav-nair");
+    assert.equal(parsed.content.education.length, 1);
+    assert.equal(parsed.content.education[0]?.gpa, "8.9");
+    assert.match(parsed.content.education[0]?.degree ?? "", /B\.Tech/i);
+    assert.equal(parsed.content.projects.length, 1);
+    assert.match(parsed.content.projects[0]?.description ?? "", /120 students/);
+    assert.equal(parsed.content.projects[0]?.tech_stack, "Next.js, Supabase, PostgreSQL");
+    assert.equal(parsed.content.internships.length, 1);
+    assert.equal(parsed.content.internships[0]?.organization, "Acme Labs");
+    assert.match(parsed.content.internships[0]?.description ?? "", /30%/);
+    assert.equal(parsed.content.certifications.length, 1);
+    assert.equal(parsed.content.achievements.length, 1);
+    // Unrecognized section preserved instead of dropped
+    assert.ok(parsed.preserved_other_sections.includes("Publications"));
+    assert.ok(parsed.content.extracurriculars.some((x) => x.includes("[Publications]")));
     assert.equal(parsed.confidence, "high");
   });
 
-  it("computes deterministic resume audit, JD match, and skill gap results offline", () => {
+  it("computes explainable weighted JD match scores and handles JDs with no recognizable skills honestly", () => {
     const parsed = parseResumeTextLocally(
-      `Aarav Nair\naarav@test.edu\n+91 9876543210\nSummary\nPassionate computer science undergraduate building full-stack applications with strong backend skills.\nEducation\nNITK 2023-2027\nSkills\nTypeScript, React, Next.js, SQL, PostgreSQL\nProjects\nStudent Portal - Built full-stack portal\nCampus App - Deployed React dashboard`,
+      `Aarav Nair\naarav@test.edu\n+91 9876543210\nSummary\nPassionate computer science undergraduate building full-stack applications.\nEducation\nNITK, B.Tech Computer Science, 2023-2027\nSkills\nTypeScript, React, Next.js, SQL, PostgreSQL\nProjects\nStudent Portal - Built full-stack portal with Next.js and React`,
       "resume.pdf"
     );
 
     const audit = auditResumeLocally(parsed.content);
     assert.ok(audit.overall_score >= 60 && audit.overall_score <= 100);
-    assert.ok(audit.strengths.length > 0);
     assert.ok(audit.missing_info.includes("Internships or work experience"));
 
     const match = matchJobLocally(
       parsed.content,
       [],
-      "Hiring Full-Stack Intern with TypeScript, React, Next.js, Docker, and GraphQL."
+      "Hiring B.Tech Full-Stack Intern with TypeScript, React, Next.js, Docker, and GraphQL."
     );
-    assert.equal(match.match_score, 60);
+    assert.equal(match.has_recognizable_requirements, true);
     assert.deepEqual(match.matching_skills.sort(), ["Next.js", "React", "TypeScript"]);
     assert.deepEqual(match.missing_skills.sort(), ["Docker", "GraphQL"]);
+    assert.equal(match.score_breakdown.skill_coverage_score, 60);
+    assert.equal(match.score_breakdown.experience_relevance_score, 40);
+    assert.equal(match.score_breakdown.qualification_evidence_score, 100);
+    // Weighted: round(60*0.65 + 40*0.25 + 100*0.10) = round(39 + 10 + 10) = 59
+    assert.equal(match.match_score, 59);
+    assert.match(match.qualification_match, /not externally verified/i);
+    assert.match(match.explanation, /Skill coverage \(65%\)/);
 
-    const gap = computeSkillGapLocally(
+    const emptyMatch = matchJobLocally(
       parsed.content,
       [],
-      "Backend Developer",
-      [{ title: "Docker Guide", skill_tags: ["Docker"], external_url: "https://docs.docker.com/" }]
+      "Looking for a motivated individual with great attitude and passion for excellence."
     );
-    assert.ok(gap.current_skills.includes("PostgreSQL"));
-    assert.ok(gap.skill_gaps.includes("Docker"));
-    assert.equal(gap.recommended_resources[0]?.url, "https://docs.docker.com/");
+    assert.equal(emptyMatch.has_recognizable_requirements, false);
+    assert.equal(emptyMatch.score_breakdown.skill_coverage_score, null);
+    assert.match(emptyMatch.explanation, /cannot be calculated reliably/i);
 
     const skills = extractSkillsFromText("Built REST APIs using C++ and Node.js");
     assert.ok(skills.technical.includes("C++"));
     assert.ok(skills.technical.includes("Node.js"));
     assert.ok(skills.technical.includes("REST APIs"));
+    assert.ok(!skills.technical.includes("JavaScript"), "Node.js must not falsely extract JavaScript");
+  });
+
+  it("refuses generic role fallback in skill gap analysis and separates explicit vs description-mentioned skills", () => {
+    const parsed = parseResumeTextLocally(
+      `Aarav Nair\naarav@test.edu\nSkills\nPython, SQL\nProjects\nBilling Service - Deployed REST APIs with Docker containers and Postgres database`,
+      "resume.pdf"
+    );
+
+    // Unknown role without JD -> asks for clarification instead of guessing Software Developer
+    const unknown = computeSkillGapLocally(parsed.content, [], "Marine Biologist", []);
+    assert.equal(unknown.needs_clarification, true);
+    assert.equal(unknown.requirement_source, "none");
+    assert.equal(unknown.required_skills.length, 0);
+
+    // Unknown role WITH JD -> derives real requirements from JD
+    const fromJd = computeSkillGapLocally(
+      parsed.content,
+      [],
+      "Platform Intern",
+      [{ title: "Kubernetes Basics", skill_tags: ["Kubernetes"], external_url: "https://kubernetes.io/docs/" }],
+      "Seeking intern skilled in Python, Docker, and Kubernetes."
+    );
+    assert.equal(fromJd.needs_clarification, false);
+    assert.equal(fromJd.requirement_source, "job_description");
+    assert.deepEqual(fromJd.current_skills, ["Python"]);
+    assert.deepEqual(fromJd.partially_matching_skills, ["Docker"]);
+    assert.deepEqual(fromJd.skill_gaps, ["Kubernetes"]);
+    assert.match(fromJd.recommended_resources[0]?.reason ?? "", /Kubernetes/);
   });
 });
 
-describe("CentralAIOrchestrator: priority queue, dedup, retries & circuit breaker", () => {
+describe("CentralAIOrchestrator: priority queue, dedup, retries, quota & circuit breaker", () => {
+  it("reports per-server-instance in-memory rate limit scope honestly", () => {
+    const orch = new CentralAIOrchestrator({ maxRpm: 10, maxConcurrent: 2 });
+    const snap = orch.getHealthSnapshot();
+    assert.equal(snap.rateLimit.scope, "per_server_instance_in_memory");
+    assert.equal(snap.rateLimit.maxRpm, 10);
+  });
+
   it("executes JARVIS_AI high-priority requests ahead of queued STUDENT_AI background tasks", async () => {
     aiTelemetry.reset();
     const orch = new CentralAIOrchestrator({ maxRpm: 60, maxConcurrent: 2 });
     const order: string[] = [];
 
-    // Occupy background slot with a slow task
     const bg1 = orch.generate(
       { service: "STUDENT_AI", systemInstruction: "s", prompt: "bg1" },
       async () => {
@@ -107,7 +178,6 @@ describe("CentralAIOrchestrator: priority queue, dedup, retries & circuit breake
         return { text: '{"ok":1}', usage: { totalTokenCount: 10 } };
       }
     );
-    // Queue a second background task (must wait behind bg1 since maxBackground = maxConcurrent - 1 = 1!)
     const bg2 = orch.generate(
       { service: "STUDENT_AI", systemInstruction: "s", prompt: "bg2" },
       async () => {
@@ -115,7 +185,6 @@ describe("CentralAIOrchestrator: priority queue, dedup, retries & circuit breake
         return { text: '{"ok":2}', usage: { totalTokenCount: 10 } };
       }
     );
-    // High-priority JARVIS call arrives while bg1 is running and bg2 is queued -> MUST preempt bg2!
     const jarvis = orch.generate(
       { service: "JARVIS_AI", systemInstruction: "s", prompt: "j1" },
       async () => {
@@ -148,6 +217,25 @@ describe("CentralAIOrchestrator: priority queue, dedup, retries & circuit breake
     assert.equal(upstreamCalls, 1);
     assert.equal(a.deduplicated || b.deduplicated, true);
     assert.equal(aiTelemetry.snapshot().services.STUDENT_AI.dedupHits, 1);
+  });
+
+  it("does NOT retry hard QUOTA_EXHAUSTED errors and opens circuit breaker immediately", async () => {
+    aiTelemetry.reset();
+    const orch = new CentralAIOrchestrator({ maxRpm: 60, maxConcurrent: 2 });
+    let attempts = 0;
+    const failQuota = async () => {
+      attempts += 1;
+      const err = new Error("RESOURCE_EXHAUSTED: You exceeded your current quota") as Error & { status?: number };
+      err.status = 429;
+      throw err;
+    };
+
+    await assert.rejects(
+      () => orch.generate({ service: "STUDENT_AI", systemInstruction: "s", prompt: "p" }, failQuota),
+      /quota exhausted/i
+    );
+    assert.equal(attempts, 1, "Hard quota exhaustion must NOT retry");
+    assert.equal(orch.isCircuitOpen(), true, "Circuit breaker must open immediately on quota exhaustion");
   });
 
   it("retries transient 503 errors with bounded backoff and opens circuit breaker after repeated outages", async () => {

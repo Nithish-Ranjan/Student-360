@@ -117,27 +117,32 @@ export async function POST(request: Request) {
     let modelUsed = "local-deterministic";
     let aiWarning: string | null = null;
 
-    // 3. OPTIONAL COMPACT GEMINI EXPLANATION ONLY (minimal tokens!)
-    try {
-      const { data: enriched, model } = await generateStructuredJson({
-        scope: "general",
-        maxOutputTokens: 450,
-        temperature: 0.1,
-        dedupKey: `match:${inputHash}`,
-        systemInstruction: `Explain a deterministic job-match result honestly without inventing skills. Return JSON: {explanation, qualification_match, recommendations:[]}.`,
-        prompt: `Role: ${parsed.data.job_title ?? "N/A"}\nScore: ${localMatch.match_score}%\nMatched: ${localMatch.matching_skills.join(", ") || "none"}\nMissing: ${localMatch.missing_skills.join(", ") || "none"}\nExperience: ${localMatch.relevant_experience.join(", ") || "none"}`,
-        schema: enrichmentSchema,
-      });
-      explanation = enriched.explanation;
-      qualification_match = enriched.qualification_match || qualification_match;
-      if (enriched.recommendations.length > 0) recommendations = enriched.recommendations;
-      modelUsed = model;
-    } catch (err) {
+    // 3. OPTIONAL COMPACT GEMINI EXPLANATION ONLY when recognizable requirements exist
+    if (localMatch.has_recognizable_requirements) {
+      try {
+        const { data: enriched, model } = await generateStructuredJson({
+          scope: "general",
+          maxOutputTokens: 450,
+          temperature: 0.1,
+          dedupKey: `match:${inputHash}`,
+          systemInstruction: `Provide concise recommendations explaining this weighted job match WITHOUT inventing skills or claiming degrees are verified. Keep the weighted breakdown accurate. Return JSON: {explanation, qualification_match, recommendations:[]}.`,
+          prompt: `Role: ${parsed.data.job_title ?? "N/A"}\nBreakdown: ${localMatch.score_breakdown.formula_summary}\nMatched: ${localMatch.matching_skills.join(", ") || "none"}\nMissing: ${localMatch.missing_skills.join(", ") || "none"}\nExperience: ${localMatch.relevant_experience.join(", ") || "none"}\nQualification: ${localMatch.qualification_match}`,
+          schema: enrichmentSchema,
+        });
+        explanation = `${localMatch.score_breakdown.formula_summary} ${enriched.explanation}`.trim();
+        qualification_match = localMatch.qualification_match;
+        if (enriched.recommendations.length > 0) recommendations = enriched.recommendations;
+        modelUsed = model;
+      } catch (err) {
+        aiTelemetry.recordLocalHandled("STUDENT_AI");
+        aiWarning =
+          err instanceof GeminiStructuredError
+            ? err.userMessage
+            : "Gemini unavailable; showing deterministic keyword match results.";
+      }
+    } else {
+      aiTelemetry.recordRequest("STUDENT_AI");
       aiTelemetry.recordLocalHandled("STUDENT_AI");
-      aiWarning =
-        err instanceof GeminiStructuredError
-          ? err.userMessage
-          : "Gemini unavailable; showing deterministic keyword match results.";
     }
 
     let { data: saved, error: saveError } = await supabase
@@ -193,6 +198,8 @@ export async function POST(request: Request) {
 
     return NextResponse.json({
       match: saved,
+      scoreBreakdown: localMatch.score_breakdown,
+      hasRecognizableRequirements: localMatch.has_recognizable_requirements,
       verified: true,
       cached: false,
       mode: modelUsed === "local-deterministic" ? "local" : "hybrid",

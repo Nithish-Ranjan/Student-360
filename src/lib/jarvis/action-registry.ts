@@ -8,6 +8,7 @@ import {
   verifyProfileFieldsMatch,
 } from "@/lib/security/profile";
 import { resumeContentToPlainText } from "@/features/career/resume-helpers";
+import { auditResumeLocally, computeSkillGapLocally } from "@/lib/ai/local-nlp";
 import {
   GeminiStructuredError,
   generateStructuredJson,
@@ -395,16 +396,24 @@ export const JARVIS_ACTION_REGISTRY: Record<JarvisActionName, RegisteredJarvisAc
         };
       }
 
-      const plainText = resumeContentToPlainText(resume.content as ResumeContent);
+      const resumeContent = resume.content as ResumeContent;
+      const plainText = resumeContentToPlainText(resumeContent);
       if (plainText.length < 25) {
         return {
           success: false,
           action: "analyze_resume",
           spokenSummary: "Your resume needs a bit more detail before I can evaluate it accurately.",
           verified: false,
-          navigateTo: "/modules/resume-career",
+          navigateTo: "/modules/resume-career?tab=analyzer",
         };
       }
+
+      const localAudit = auditResumeLocally(resumeContent);
+      let overallScore = localAudit.overall_score;
+      let summary = localAudit.summary;
+      let recommendations = localAudit.recommendations;
+      let modelUsed = "local-deterministic";
+      let fallbackNote = "";
 
       try {
         const schema = z.object({
@@ -413,33 +422,37 @@ export const JARVIS_ACTION_REGISTRY: Record<JarvisActionName, RegisteredJarvisAc
           recommendations: z.array(z.string()),
         });
         const { data: analysis, model } = await generateStructuredJson({
+          maxOutputTokens: 350,
           systemInstruction:
             "Evaluate ONLY the actual student resume below. Never fabricate qualifications. Return JSON with overall_score (0-100), concise summary, and 1-3 actionable recommendations.",
-          prompt: `Resume "${resume.title}":\n${plainText}`,
+          prompt: `Resume "${resume.title}":\n${plainText.slice(0, 6000)}`,
           schema,
         });
-
-        await ctx.supabase.from("resume_analyses").insert({
-          user_id: ctx.userId,
-          resume_id: resume.id,
-          overall_score: analysis.overall_score,
-          summary: analysis.summary,
-          recommendations: analysis.recommendations,
-          model_used: model,
-        });
-
-        const topTip = analysis.recommendations[0] ? ` Top recommendation: ${analysis.recommendations[0]}` : "";
-        return {
-          success: true,
-          action: "analyze_resume",
-          spokenSummary: `I analyzed your resume, "${resume.title}". It scored ${analysis.overall_score} out of 100.${topTip}`,
-          verified: true,
-          navigateTo: "/modules/resume-career",
-        };
-      } catch (e) {
-        const msg = e instanceof GeminiStructuredError ? e.userMessage : "Resume analysis failed.";
-        return { success: false, action: "analyze_resume", spokenSummary: msg, verified: false };
+        overallScore = analysis.overall_score;
+        summary = analysis.summary;
+        recommendations = analysis.recommendations;
+        modelUsed = model;
+      } catch {
+        fallbackNote = " Using local completeness scoring since Gemini is currently unavailable.";
       }
+
+      await ctx.supabase.from("resume_analyses").insert({
+        user_id: ctx.userId,
+        resume_id: resume.id,
+        overall_score: overallScore,
+        summary,
+        recommendations,
+        model_used: modelUsed,
+      });
+
+      const topTip = recommendations[0] ? ` Top recommendation: ${recommendations[0]}` : "";
+      return {
+        success: true,
+        action: "analyze_resume",
+        spokenSummary: `I analyzed your resume, "${resume.title}". It scored ${overallScore} out of 100.${topTip}${fallbackNote}`,
+        verified: true,
+        navigateTo: "/modules/resume-career?tab=analyzer",
+      };
     },
   },
 
@@ -451,51 +464,70 @@ export const JARVIS_ACTION_REGISTRY: Record<JarvisActionName, RegisteredJarvisAc
     requiresConfirmation: false,
     async execute(rawParams, ctx) {
       const { target_role } = rawParams as z.infer<typeof skillGapActionSchema>;
-      const ensured = await ensureStudentProfileRow(ctx.supabase, {
-        id: ctx.userId,
-        email: ctx.userEmail,
-        user_metadata: ctx.userMetadata ?? {},
-      });
+      const [ensured, resumeRes, catalogRes] = await Promise.all([
+        ensureStudentProfileRow(ctx.supabase, {
+          id: ctx.userId,
+          email: ctx.userEmail,
+          user_metadata: ctx.userMetadata ?? {},
+        }),
+        ctx.supabase
+          .from("resumes")
+          .select("id, content")
+          .eq("user_id", ctx.userId)
+          .order("is_primary", { ascending: false })
+          .order("updated_at", { ascending: false })
+          .limit(1)
+          .maybeSingle(),
+        ctx.supabase
+          .from("learning_resources")
+          .select("title, skill_tags, external_url")
+          .is("user_id", null)
+          .limit(20),
+      ]);
       const skills = ensured.profile?.skills ?? [];
+      const resumeContent = (resumeRes.data?.content as ResumeContent | null) ?? null;
 
-      try {
-        const schema = z.object({
-          required_skills: z.array(z.string()),
-          strengths: z.array(z.string()),
-          skill_gaps: z.array(z.string()),
-        });
-        const { data: res, model } = await generateStructuredJson({
-          systemInstruction:
-            "Compare industry skills for the target role against ONLY the student's actual verified skills. Never invent skills. Return JSON with required_skills, strengths, skill_gaps.",
-          prompt: `Target Role: ${target_role}\nVerified Skills: ${skills.join(", ") || "(none recorded yet)"}`,
-          schema,
-        });
+      const localGap = computeSkillGapLocally(
+        resumeContent,
+        skills,
+        target_role,
+        (catalogRes.data ?? []) as { title: string; skill_tags: string[]; external_url: string }[]
+      );
 
-        await ctx.supabase.from("skill_gap_analyses").insert({
-          user_id: ctx.userId,
-          target_role,
-          required_skills: res.required_skills,
-          current_skills: skills,
-          strengths: res.strengths,
-          skill_gaps: res.skill_gaps,
-          model_used: model,
-        });
-
-        const gapsSpoken =
-          res.skill_gaps.length > 0
-            ? `Key skill gaps to focus on include ${res.skill_gaps.slice(0, 4).join(", ")}.`
-            : "Your current skills cover the core requirements well.";
+      if (localGap.needs_clarification) {
         return {
-          success: true,
+          success: false,
           action: "analyze_skill_gaps",
-          spokenSummary: `I saved your skill gap analysis for ${target_role}. ${gapsSpoken}`,
-          verified: true,
-          navigateTo: "/modules/resume-career",
+          spokenSummary: localGap.clarification_reason ?? "Please specify a supported role or paste a job description in Skill Gap Analysis.",
+          verified: false,
+          navigateTo: "/modules/resume-career?tab=gaps",
         };
-      } catch (e) {
-        const msg = e instanceof GeminiStructuredError ? e.userMessage : "Skill gap analysis failed.";
-        return { success: false, action: "analyze_skill_gaps", spokenSummary: msg, verified: false };
       }
+
+      await ctx.supabase.from("skill_gap_analyses").insert({
+        user_id: ctx.userId,
+        resume_id: resumeRes.data?.id ?? null,
+        target_role,
+        required_skills: localGap.required_skills,
+        current_skills: localGap.current_skills,
+        strengths: localGap.strengths,
+        skill_gaps: localGap.skill_gaps,
+        recommended_resources: localGap.recommended_resources,
+        recommended_projects: localGap.recommended_projects,
+        model_used: "local-deterministic",
+      });
+
+      const gapsSpoken =
+        localGap.skill_gaps.length > 0
+          ? `Key skill gaps to focus on include ${localGap.skill_gaps.slice(0, 4).join(", ")}.`
+          : "Your current listed skills cover the core requirements well.";
+      return {
+        success: true,
+        action: "analyze_skill_gaps",
+        spokenSummary: `I saved your skill gap analysis for ${localGap.matched_role ?? target_role}. ${gapsSpoken}`,
+        verified: true,
+        navigateTo: "/modules/resume-career?tab=gaps",
+      };
     },
   },
 

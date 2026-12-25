@@ -63,12 +63,15 @@ export async function POST() {
     };
 
     const snapshot = {
+      technical_skills: content.technical_skills ?? [],
+      soft_skills: content.soft_skills ?? [],
       education: content.education ?? [],
       work_experience: content.work_experience ?? [],
       internships: content.internships ?? [],
       certifications: content.certifications ?? [],
-      soft_skills: content.soft_skills ?? [],
       projects: content.projects ?? [],
+      achievements: content.achievements ?? [],
+      extracurriculars: content.extracurriculars ?? [],
     };
 
     let { data, error } = await supabase

@@ -2,11 +2,22 @@ import type { JarvisDecision } from "@/types/jarvis";
 
 /**
  * Deterministic zero-token router for unmistakable JARVIS commands.
- * Keeps simple navigation, dialog opening, reads, greetings, and simple task creation
- * completely local (0 Gemini API calls, instant response, works even when Gemini is down!).
+ * Strips optional wake-phrase prefixes ("Hey JARVIS, ...") and polite fillers
+ * so natural wording variations execute locally with 0 Gemini calls.
  */
+function normalizeUtterance(raw: string): string {
+  let s = raw.trim().toLowerCase().replace(/[.!?]+$/g, "");
+  // Strip leading wake phrase if still present (e.g. manual tap-to-speak)
+  s = s.replace(/^(?:(?:hey|hi|ok|okay|yo|hello)\s+)?jarv(?:is|es|us|s)[,:\s]+/i, "");
+  // Normalize hyphenated skill-gap phrases
+  s = s.replace(/\bskill-gaps?\b/g, "skill gap");
+  // Strip polite prefixes
+  s = s.replace(/^(?:please\s+|can you\s+|could you\s+|would you\s+|i want to\s+|i'd like to\s+|let me\s+)/i, "");
+  return s.replace(/\s+/g, " ").trim();
+}
+
 export function matchFastPathCommand(rawUtterance: string): JarvisDecision | null {
-  const s = rawUtterance.trim().toLowerCase().replace(/[.!?]+$/, "");
+  const s = normalizeUtterance(rawUtterance);
 
   // Greetings & help (0 Gemini tokens)
   if (/^(?:hello|hi|hey|good morning|good afternoon|good evening)$/.test(s)) {
@@ -23,8 +34,11 @@ export function matchFastPathCommand(rawUtterance: string): JarvisDecision | nul
     };
   }
 
-  // Direct dialog / module open commands
-  if (/^(?:please\s+)?(?:upload|import)\s+(?:my\s+|a\s+|an\s+existing\s+)?resume$/.test(s)) {
+  // Resume upload variations
+  if (
+    /^(?:upload|import)\s+(?:my\s+|a\s+|an\s+existing\s+|the\s+)?resume(?:\s+file|\s+document)?$/.test(s) ||
+    /^(?:open|show|go to|take me to|launch)\s+(?:the\s+|my\s+)?resume\s+(?:upload|uploader|import|importer)$/.test(s)
+  ) {
     return {
       intent: "action",
       action: "open_resume_upload",
@@ -33,7 +47,12 @@ export function matchFastPathCommand(rawUtterance: string): JarvisDecision | nul
       spokenResponse: "Opening the resume upload interface now.",
     };
   }
-  if (/^(?:please\s+)?(?:create|make|build|start)\s+(?:a\s+)?new\s+resume$/.test(s)) {
+
+  // Resume create variations
+  if (
+    /^(?:create|make|build|start)\s+(?:a\s+|my\s+)?(?:new\s+)?resume$/.test(s) ||
+    /^(?:open|go to|take me to)\s+(?:the\s+|my\s+)?new\s+resume(?:\s+builder)?$/.test(s)
+  ) {
     return {
       intent: "action",
       action: "open_resume_create",
@@ -42,16 +61,12 @@ export function matchFastPathCommand(rawUtterance: string): JarvisDecision | nul
       spokenResponse: "Opening the new resume builder now.",
     };
   }
-  if (/^(?:please\s+)?(?:open|show|go to|view)\s+(?:my\s+)?resume(?:\s+builder)?$/.test(s)) {
-    return {
-      intent: "action",
-      action: "navigate_resume",
-      parameters: {},
-      requiresConfirmation: false,
-      spokenResponse: "Opening your resume now.",
-    };
-  }
-  if (/^(?:please\s+)?(?:analyze|analyse|review|check)\s+(?:my\s+)?resume$/.test(s)) {
+
+  // Resume analyzer variations
+  if (
+    /^(?:analyze|analyse|review|check|audit|score)\s+(?:my\s+)?resume(?:\s+score|\s+quality)?$/.test(s) ||
+    /^(?:open|show|go to|take me to|run)\s+(?:the\s+|my\s+)?(?:ai\s+)?resume\s+(?:analyzer|analyser|analysis)$/.test(s)
+  ) {
     return {
       intent: "action",
       action: "analyze_resume",
@@ -60,7 +75,11 @@ export function matchFastPathCommand(rawUtterance: string): JarvisDecision | nul
       spokenResponse: "Running an analysis on your saved resume.",
     };
   }
-  if (/^(?:please\s+)?(?:check|show|open|view)\s+(?:my\s+)?skill\s+gaps?$/.test(s)) {
+
+  // Skill gap variations (handles both "skill gap" and "skill-gap")
+  if (
+    /^(?:check|show|open|view|go to|take me to|switch to)\s+(?:the\s+|my\s+)?skill\s+gaps?(?:\s+analysis|\s+analyzer|\s+tab)?$/.test(s)
+  ) {
     return {
       intent: "action",
       action: "open_skill_gaps",
@@ -69,7 +88,20 @@ export function matchFastPathCommand(rawUtterance: string): JarvisDecision | nul
       spokenResponse: "Opening skill gap analysis.",
     };
   }
-  if (/^(?:please\s+)?(?:open|show|go to|view)\s+(?:my\s+)?portfolio$/.test(s)) {
+
+  // Open resume workspace variations
+  if (/^(?:open|show|go to|view|take me to|switch to)\s+(?:the\s+|my\s+)?resume(?:\s+builder|\s+workspace|\s+and\s+career)?$/.test(s)) {
+    return {
+      intent: "action",
+      action: "navigate_resume",
+      parameters: {},
+      requiresConfirmation: false,
+      spokenResponse: "Opening your resume now.",
+    };
+  }
+
+  // Portfolio variations
+  if (/^(?:open|show|go to|view|take me to|switch to)\s+(?:the\s+|my\s+)?portfolio(?:\s+builder|\s+page)?$/.test(s)) {
     return {
       intent: "action",
       action: "navigate_portfolio",
@@ -78,7 +110,9 @@ export function matchFastPathCommand(rawUtterance: string): JarvisDecision | nul
       spokenResponse: "Opening your portfolio builder.",
     };
   }
-  if (/^(?:please\s+)?(?:open|show|go to)\s+(?:my\s+)?learning(?:\s+hub)?$/.test(s)) {
+
+  // Learning Hub variations
+  if (/^(?:open|show|go to|take me to|switch to)\s+(?:the\s+|my\s+)?learning(?:\s+hub|\s+workspace)?$/.test(s)) {
     return {
       intent: "action",
       action: "navigate_learning",
@@ -87,7 +121,7 @@ export function matchFastPathCommand(rawUtterance: string): JarvisDecision | nul
       spokenResponse: "Opening your Learning Hub.",
     };
   }
-  if (/^(?:please\s+)?(?:show|check)\s+(?:my\s+)?learning\s+progress$/.test(s)) {
+  if (/^(?:show|check|get|what(?:'s| is))\s+(?:my\s+)?learning\s+progress$/.test(s)) {
     return {
       intent: "action",
       action: "get_learning_progress",
@@ -96,7 +130,9 @@ export function matchFastPathCommand(rawUtterance: string): JarvisDecision | nul
       spokenResponse: "Checking your learning progress.",
     };
   }
-  if (/^(?:please\s+)?(?:open|show|go to)\s+(?:my\s+)?projects?$/.test(s)) {
+
+  // Projects & GitHub variations
+  if (/^(?:open|show|go to|take me to|switch to)\s+(?:the\s+|my\s+)?projects?(?:\s+workspace)?$/.test(s)) {
     return {
       intent: "action",
       action: "navigate_projects",
@@ -105,7 +141,7 @@ export function matchFastPathCommand(rawUtterance: string): JarvisDecision | nul
       spokenResponse: "Opening your Projects workspace.",
     };
   }
-  if (/^(?:please\s+)?(?:show|list|get)\s+(?:my\s+)?github\s+repos(?:itories)?$/.test(s)) {
+  if (/^(?:show|list|get|open|view)\s+(?:my\s+)?github\s+repos(?:itories)?$/.test(s)) {
     return {
       intent: "action",
       action: "list_github_repos",
@@ -114,7 +150,9 @@ export function matchFastPathCommand(rawUtterance: string): JarvisDecision | nul
       spokenResponse: "Checking your GitHub repositories.",
     };
   }
-  if (/^(?:please\s+)?(?:open|show|go to)\s+(?:the\s+|my\s+)?dashboard$|^go\s+home$/.test(s)) {
+
+  // Core navigation variations
+  if (/^(?:open|show|go to|take me to|switch to)\s+(?:the\s+|my\s+)?dashboard$|^go\s+home$|^home$/.test(s)) {
     return {
       intent: "action",
       action: "navigate_dashboard",
@@ -123,7 +161,7 @@ export function matchFastPathCommand(rawUtterance: string): JarvisDecision | nul
       spokenResponse: "Opening your dashboard.",
     };
   }
-  if (/^(?:please\s+)?(?:open|show|go to)\s+(?:my\s+)?profile$/.test(s)) {
+  if (/^(?:open|show|go to|take me to|switch to)\s+(?:the\s+|my\s+)?profile$/.test(s)) {
     return {
       intent: "action",
       action: "navigate_profile",
@@ -132,7 +170,7 @@ export function matchFastPathCommand(rawUtterance: string): JarvisDecision | nul
       spokenResponse: "Opening your profile.",
     };
   }
-  if (/^(?:please\s+)?(?:open|show|go to)\s+(?:my\s+)?settings$/.test(s)) {
+  if (/^(?:open|show|go to|take me to|switch to)\s+(?:the\s+|my\s+)?settings$/.test(s)) {
     return {
       intent: "action",
       action: "navigate_settings",
@@ -141,7 +179,7 @@ export function matchFastPathCommand(rawUtterance: string): JarvisDecision | nul
       spokenResponse: "Opening your settings.",
     };
   }
-  if (/^(?:please\s+)?(?:open|show|go to)\s+(?:my\s+)?productivity$/.test(s)) {
+  if (/^(?:open|show|go to|take me to|switch to)\s+(?:the\s+|my\s+)?productivity(?:\s+workspace)?$/.test(s)) {
     return {
       intent: "action",
       action: "navigate_productivity",
@@ -150,7 +188,9 @@ export function matchFastPathCommand(rawUtterance: string): JarvisDecision | nul
       spokenResponse: "Opening your Productivity workspace.",
     };
   }
-  if (/^(?:please\s+)?(?:start|begin)\s+(?:a\s+)?focus\s+session$/.test(s)) {
+
+  // Productivity & reads
+  if (/^(?:start|begin)\s+(?:a\s+)?focus\s+session$/.test(s)) {
     return {
       intent: "action",
       action: "start_focus_session",
@@ -196,13 +236,16 @@ export function matchFastPathCommand(rawUtterance: string): JarvisDecision | nul
     };
   }
 
-  // Simple deterministic task creation without ambiguity (confirmation still required!)
-  const taskMatch = rawUtterance
+  // Simple deterministic task creation without ambiguity (preserves original casing; confirmation still required!)
+  const rawStripped = rawUtterance
     .trim()
-    .match(/^(?:please\s+)?(?:create|add)\s+(?:a\s+)?task\s+(?:to|called|titled|:)\s+(.+)$/i);
+    .replace(/^(?:(?:hey|hi|ok|okay|yo|hello)\s+)?jarv(?:is|es|us|s)[,:\s]+/i, "")
+    .replace(/^(?:please\s+|can you\s+|could you\s+|would you\s+|i want to\s+|i'd like to\s+)/i, "")
+    .replace(/[.!?]+$/g, "")
+    .trim();
+  const taskMatch = rawStripped.match(/^(?:create|add)\s+(?:a\s+)?task\s+(?:to|called|titled|:)\s+(.+)$/i);
   if (taskMatch && taskMatch[1] && taskMatch[1].trim().length >= 3) {
-    const title = taskMatch[1].trim().replace(/[.!?]+$/, "").slice(0, 180);
-    // Defer to Gemini only if a relative date needs parsing
+    const title = taskMatch[1].trim().slice(0, 180);
     if (!/\b(tomorrow|today|monday|tuesday|wednesday|thursday|friday|saturday|sunday|next week)\b/i.test(title)) {
       return {
         intent: "action",
@@ -216,14 +259,14 @@ export function matchFastPathCommand(rawUtterance: string): JarvisDecision | nul
   }
 
   // Missing-title follow-up handled locally (0 tokens)
-  if (/^(?:please\s+)?(?:create|add)\s+(?:a\s+)?task$/.test(s)) {
+  if (/^(?:create|add)\s+(?:a\s+)?task$/.test(s)) {
     return {
       intent: "follow_up",
       spokenResponse: "Certainly. What would you like to call this task?",
       followUpQuestion: "What should the task title be?",
     };
   }
-  if (/^(?:please\s+)?(?:create|add)\s+(?:a\s+)?(?:new\s+)?project$/.test(s)) {
+  if (/^(?:create|add)\s+(?:a\s+)?(?:new\s+)?project$/.test(s)) {
     return {
       intent: "follow_up",
       spokenResponse: "Certainly. What would you like to name the project?",

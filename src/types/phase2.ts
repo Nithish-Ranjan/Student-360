@@ -378,10 +378,12 @@ export interface PublicPortfolioPayload {
   course_duration_years: number | null;
   expected_graduation_year: number | null;
   skills: string[];
+  technical_skills?: string[];
   soft_skills?: string[];
   interests: string[];
   career_goals: string | null;
   achievements: string[];
+  extracurriculars?: string[];
   education?: ResumeEducationItem[];
   work_experience?: ResumeExperienceItem[];
   internships?: ResumeExperienceItem[];

@@ -1,9 +1,16 @@
-import type { ResumeContent } from "@/types/phase2";
+import type {
+  ResumeCertificationItem,
+  ResumeContent,
+  ResumeEducationItem,
+  ResumeExperienceItem,
+  ResumeProjectItem,
+} from "@/types/phase2";
 
 /**
  * Deterministic, zero-token local NLP utilities for STUDENT 360.
- * Runs BEFORE Gemini to extract structured resume fields, match skills,
- * audit resume completeness, and compute skill gaps even when Gemini is offline.
+ * Runs BEFORE Gemini to extract structured resume fields, score job matches
+ * transparently, audit resume completeness, and compute grounded skill gaps
+ * even when Gemini is unavailable.
  */
 
 interface SkillEntry {
@@ -53,7 +60,7 @@ const SKILL_TAXONOMY: SkillEntry[] = [
   { canonical: "GCP", patterns: [/\bgcp\b/i, /\bgoogle cloud\b/i], group: "technical" },
   { canonical: "CI/CD", patterns: [/\bci\s*\/\s*cd\b/i, /\bgithub actions\b/i], group: "technical" },
   { canonical: "Linux", patterns: [/\blinux\b/i, /\bubuntu\b/i], group: "technical" },
-  { canonical: "Machine Learning", patterns: [/\bmachine\s+learning\b/i, /\bml\b/i], group: "technical" },
+  { canonical: "Machine Learning", patterns: [/\bmachine\s+learning\b/i, /(?<![.\w-])ml\b/i], group: "technical" },
   { canonical: "Deep Learning", patterns: [/\bdeep\s+learning\b/i], group: "technical" },
   { canonical: "PyTorch", patterns: [/\bpytorch\b/i], group: "technical" },
   { canonical: "TensorFlow", patterns: [/\btensorflow\b/i], group: "technical" },
@@ -74,36 +81,45 @@ const SKILL_TAXONOMY: SkillEntry[] = [
   { canonical: "Time Management", patterns: [/\btime\s+management\b/i], group: "soft" },
 ];
 
-const ROLE_SKILL_MATRIX: { match: RegExp; skills: string[] }[] = [
+export const ROLE_SKILL_MATRIX: { label: string; match: RegExp; skills: string[] }[] = [
   {
+    label: "Full-Stack Developer",
     match: /full[\s-]?stack/i,
     skills: ["HTML", "CSS", "JavaScript", "TypeScript", "React", "Next.js", "Node.js", "REST APIs", "SQL", "PostgreSQL", "Git", "Docker", "Testing"],
   },
   {
+    label: "Frontend Developer",
     match: /front[\s-]?end|ui\s*engineer|web\s+developer/i,
     skills: ["HTML", "CSS", "JavaScript", "TypeScript", "React", "Next.js", "Tailwind CSS", "REST APIs", "Git", "Testing", "Figma"],
   },
   {
+    label: "Backend Developer",
     match: /back[\s-]?end|api\s+engineer/i,
     skills: ["Node.js", "Python", "SQL", "PostgreSQL", "REST APIs", "Redis", "Docker", "Git", "CI/CD", "System Design", "Testing"],
   },
   {
-    match: /data\s+scientist|machine\s+learning|\bml\b|\bai\b/i,
+    label: "Data Scientist / ML Engineer",
+    match: /data\s+scient|machine\s+learning|\bml\s+engineer\b|\bai\s+engineer\b/i,
     skills: ["Python", "SQL", "Pandas", "NumPy", "Machine Learning", "Deep Learning", "Scikit-learn", "PyTorch", "TensorFlow", "Git", "Docker"],
   },
   {
+    label: "Data Analyst",
     match: /data\s+analyst|business\s+analyst/i,
     skills: ["SQL", "Python", "Excel", "Pandas", "Power BI", "Tableau", "Communication", "Problem Solving"],
   },
   {
-    match: /devops|cloud|sre/i,
+    label: "DevOps / Cloud Engineer",
+    match: /devops|cloud\s+engineer|\bsre\b|site\s+reliability/i,
     skills: ["Linux", "Docker", "Kubernetes", "CI/CD", "AWS", "Git", "Python", "System Design"],
   },
   {
-    match: /software|sde|swe|developer/i,
+    label: "Software Developer",
+    match: /^(?:junior\s+|associate\s+|intern\s+)?(?:software|sde|swe)\b.*(?:dev|eng|intern)?$|\bsde\b|\bswe\b|\bsoftware\s+developer\b|\bsoftware\s+engineer\b/i,
     skills: ["Data Structures & Algorithms", "Git", "SQL", "REST APIs", "TypeScript", "Python", "Testing", "Docker", "System Design"],
   },
 ];
+
+export const SUPPORTED_ROLE_LABELS = ROLE_SKILL_MATRIX.map((r) => r.label);
 
 export function extractSkillsFromText(text: string): {
   technical: string[];
@@ -120,8 +136,276 @@ export function extractSkillsFromText(text: string): {
   return { technical, soft };
 }
 
+const DATE_RANGE_RE =
+  /(?:(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+)?(20\d{2}|19\d{2})\s*(?:[-–—]|to)\s*((?:(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+)?(?:20\d{2}|19\d{2})|present|current|expected(?:\s+20\d{2})?)/i;
+
+const DEGREE_RE =
+  /\b(b\.?\s?tech|b\.?\s?e\.?|b\.?\s?sc\.?|b\.?\s?a\.?|b\.?\s?com|bca|m\.?\s?tech|m\.?\s?e\.?|m\.?\s?sc\.?|mba|mca|ph\.?\s?d\.?|bachelor(?:'s)?(?:\s+of\s+[a-z\s]+)?|master(?:'s)?(?:\s+of\s+[a-z\s]+)?|associate(?:'s)?|diploma)\b/i;
+
+const BULLET_PREFIX_RE = /^(?:[•●▪▸◦\-*]\s*|\d+\.\s+)/;
+
+function isBulletLine(line: string): boolean {
+  return BULLET_PREFIX_RE.test(line);
+}
+
+function stripBullet(line: string): string {
+  return line.replace(BULLET_PREFIX_RE, "").trim();
+}
+
+function isLikelyUnknownHeading(line: string): boolean {
+  if (line.length < 3 || line.length > 42) return false;
+  if (isBulletLine(line) || /[@]|https?:\/\//i.test(line)) return false;
+  if (/\.$/.test(line) && !line.endsWith(":")) return false;
+  if (/^(?:languages?|publications?|research|coursework|relevant coursework|references?|volunteer(?:ing)?|interests?|hobbies?|patents?|workshops?|seminars?|conferences?|additional information|miscellaneous|awards\s*&\s*honors?)\s*:?$/i.test(line)) {
+    return true;
+  }
+  const clean = line.replace(/:$/, "").trim();
+  const words = clean.split(/\s+/);
+  // ALL CAPS short heading (common in PDFs)
+  if (words.length <= 4 && clean === clean.toUpperCase() && /[A-Z]{3}/.test(clean) && !/\d{4}/.test(clean)) {
+    return true;
+  }
+  return false;
+}
+
+function splitRoleAndOrg(headerLine: string): { role: string; organization: string; location: string } {
+  const withoutDates = headerLine.replace(DATE_RANGE_RE, "").replace(/\|\s*$/g, "").trim();
+  const atMatch = withoutDates.match(/^(.+?)\s+(?:at|@)\s+(.+)$/i);
+  if (atMatch) {
+    const orgParts = atMatch[2]!.split(/\s*[,|]\s*/);
+    return {
+      role: atMatch[1]!.trim(),
+      organization: orgParts[0]!.trim(),
+      location: orgParts.slice(1).join(", ").trim(),
+    };
+  }
+  const sepParts = withoutDates.split(/\s*(?:\||—|–|\s-\s)\s*/).map((s) => s.trim()).filter(Boolean);
+  if (sepParts.length >= 2) {
+    const firstLooksLikeRole = /\b(intern|engineer|developer|analyst|assistant|lead|manager|designer|researcher|tutor|associate|architect|scientist|volunteer)\b/i.test(sepParts[0]!);
+    if (firstLooksLikeRole) {
+      return {
+        role: sepParts[0]!,
+        organization: sepParts[1]!,
+        location: sepParts.slice(2).join(", "),
+      };
+    }
+    return {
+      organization: sepParts[0]!,
+      role: sepParts[1]!,
+      location: sepParts.slice(2).join(", "),
+    };
+  }
+  return { organization: withoutDates, role: "", location: "" };
+}
+
+function parseExperienceEntries(lines: string[], defaultRole: string, prefix: string): ResumeExperienceItem[] {
+  const entries: ResumeExperienceItem[] = [];
+  let current: ResumeExperienceItem | null = null;
+
+  for (const raw of lines) {
+    const hasDate = DATE_RANGE_RE.test(raw);
+    if (isBulletLine(raw)) {
+      const cleaned = stripBullet(raw);
+      if (current) {
+        current.description = [current.description, cleaned].filter(Boolean).join("\n").slice(0, 2000);
+      } else {
+        current = {
+          id: `${prefix}-${entries.length + 1}`,
+          organization: "",
+          role: defaultRole,
+          location: "",
+          start_date: "",
+          end_date: "",
+          current: false,
+          description: cleaned.slice(0, 2000),
+        };
+        entries.push(current);
+      }
+      continue;
+    }
+
+    const startsNew =
+      !current ||
+      hasDate ||
+      (/\s*(?:\||—|–|\s-\s|\s+at\s+)\s*/i.test(raw) && raw.length <= 140);
+
+    if (startsNew) {
+      const dateMatch = raw.match(DATE_RANGE_RE);
+      const { role, organization, location } = splitRoleAndOrg(raw);
+      const endRaw = dateMatch?.[2] ?? "";
+      current = {
+        id: `${prefix}-${entries.length + 1}`,
+        organization: organization.slice(0, 160),
+        role: (role || defaultRole).slice(0, 140),
+        location: location.slice(0, 120),
+        start_date: dateMatch?.[0]?.split(/\s*(?:[-–—]|to)\s*/i)[0]?.trim().slice(0, 40) ?? "",
+        end_date: /present|current/i.test(endRaw) ? "Present" : endRaw.slice(0, 40),
+        current: /present|current/i.test(endRaw),
+        description: "",
+      };
+      entries.push(current);
+    } else if (current) {
+      current.description = [current.description, raw].filter(Boolean).join(" ").slice(0, 2000);
+    }
+  }
+
+  return entries.slice(0, 15);
+}
+
+function parseEducationEntries(lines: string[]): ResumeEducationItem[] {
+  const entries: ResumeEducationItem[] = [];
+  let current: ResumeEducationItem | null = null;
+
+  for (const raw of lines) {
+    if (isBulletLine(raw) && current) {
+      current.highlights = [current.highlights, stripBullet(raw)].filter(Boolean).join("\n").slice(0, 1000);
+      continue;
+    }
+    const gpaMatch = raw.match(/(?:gpa|cgpa|percentage|score)[:\s]*([0-9]+(?:\.[0-9]+)?(?:\s*\/\s*[0-9]+(?:\.[0-9]+)?|\s*%)?)/i);
+    const dateMatch = raw.match(DATE_RANGE_RE);
+    const degreeMatch = raw.match(DEGREE_RE);
+
+    // Continuation line for the same degree (e.g., institution on line 1, degree/GPA on line 2)
+    if (
+      current &&
+      ((degreeMatch && !current.degree) || (gpaMatch && !current.gpa) || (dateMatch && !current.start_date)) &&
+      !/\b(university|institute|college|school|academy|nit|iit|iiit|bits)\b/i.test(raw)
+    ) {
+      if (degreeMatch && !current.degree) {
+        current.degree = degreeMatch[0].trim().slice(0, 140);
+        const afterDeg = raw.slice((degreeMatch.index ?? 0) + degreeMatch[0].length).replace(/^[,\s\-–|in]+/i, "").trim();
+        const fieldPart = afterDeg.split(/[|,;]|gpa|cgpa|\b20\d{2}\b/i)[0]?.trim() ?? "";
+        if (fieldPart && !current.field) current.field = fieldPart.slice(0, 140);
+      }
+      if (gpaMatch && !current.gpa) current.gpa = gpaMatch[1]!.trim().slice(0, 40);
+      if (dateMatch && !current.start_date) {
+        current.start_date = dateMatch[0].split(/\s*(?:[-–—]|to)\s*/i)[0]?.trim().slice(0, 40) ?? "";
+        current.end_date = (dateMatch[2] ?? "").trim().slice(0, 40);
+      }
+      continue;
+    }
+
+    if (current && raw.length > 120) {
+      current.highlights = [current.highlights, raw].filter(Boolean).join(" ").slice(0, 1000);
+      continue;
+    }
+
+    const parts = raw.split(/\s*(?:\||,|—|–)\s*/).map((s) => s.trim()).filter(Boolean);
+    let institution = parts[0] ?? raw;
+    const degree = degreeMatch?.[0]?.trim() ?? "";
+    let field = "";
+
+    if (degreeMatch) {
+      const degPart = parts.find((p) => DEGREE_RE.test(p)) ?? "";
+      const instPart = parts.find((p) => !DEGREE_RE.test(p) && !DATE_RANGE_RE.test(p) && !/gpa|cgpa/i.test(p));
+      if (instPart) institution = instPart;
+      if (degPart) {
+        const after = degPart.replace(DEGREE_RE, "").replace(/^[,\s\-–|in]+/i, "").trim();
+        field = after.slice(0, 140);
+      }
+    }
+
+    current = {
+      id: `edu-${entries.length + 1}`,
+      institution: institution.slice(0, 160),
+      degree: degree.slice(0, 140),
+      field,
+      start_date: dateMatch ? dateMatch[0].split(/\s*(?:[-–—]|to)\s*/i)[0]?.trim().slice(0, 40) ?? "" : "",
+      end_date: dateMatch ? (dateMatch[2] ?? "").trim().slice(0, 40) : "",
+      gpa: gpaMatch?.[1]?.trim().slice(0, 40) ?? "",
+      highlights: "",
+    };
+    entries.push(current);
+  }
+
+  return entries.slice(0, 15);
+}
+
+function parseProjectEntries(lines: string[]): ResumeProjectItem[] {
+  const entries: ResumeProjectItem[] = [];
+  let current: ResumeProjectItem | null = null;
+
+  for (const raw of lines) {
+    const urlMatch = raw.match(/https?:\/\/[^\s|,)]+/i);
+    if (isBulletLine(raw)) {
+      const cleaned = stripBullet(raw);
+      if (current) {
+        current.description = [current.description, cleaned].filter(Boolean).join("\n").slice(0, 2000);
+        if (urlMatch && !current.url) current.url = urlMatch[0].slice(0, 400);
+      } else {
+        current = {
+          id: `proj-${entries.length + 1}`,
+          name: cleaned.split(/[:\-–]/)[0]?.trim().slice(0, 160) || "Project",
+          role: "",
+          tech_stack: "",
+          url: urlMatch?.[0]?.slice(0, 400) ?? "",
+          start_date: "",
+          end_date: "",
+          description: cleaned.slice(0, 2000),
+        };
+        entries.push(current);
+      }
+      continue;
+    }
+
+    const techLabelMatch = raw.match(/^(?:tech(?:nologies)?(?:\s*stack)?|stack|built with)[:\s]+(.+)$/i);
+    if (techLabelMatch && current) {
+      current.tech_stack = techLabelMatch[1]!.trim().slice(0, 300);
+      continue;
+    }
+
+    const dateMatch = raw.match(DATE_RANGE_RE);
+    const hasSeparator = /\s*(?:\||—|–|\s-\s|:)\s*/.test(raw);
+    const startsNew = !current || hasSeparator || dateMatch !== null || raw.length <= 75;
+
+    if (startsNew) {
+      const withoutUrl = raw.replace(/https?:\/\/[^\s|,)]+/i, "").trim();
+      const [head, ...rest] = withoutUrl.split(/\s*(?:\||—|–|\s-\s|:)\s*/);
+      const restText = rest.join(" — ").trim();
+      const inferredSkills = extractSkillsFromText(restText).technical;
+      current = {
+        id: `proj-${entries.length + 1}`,
+        name: (head ?? withoutUrl).replace(DATE_RANGE_RE, "").trim().slice(0, 160),
+        role: "",
+        tech_stack: inferredSkills.length > 0 ? inferredSkills.join(", ").slice(0, 300) : "",
+        url: urlMatch?.[0]?.slice(0, 400) ?? "",
+        start_date: dateMatch ? dateMatch[0].split(/\s*(?:[-–—]|to)\s*/i)[0]?.trim().slice(0, 40) ?? "" : "",
+        end_date: dateMatch ? (dateMatch[2] ?? "").trim().slice(0, 40) : "",
+        description: restText.slice(0, 2000),
+      };
+      entries.push(current);
+    } else if (current) {
+      current.description = [current.description, raw].filter(Boolean).join(" ").slice(0, 2000);
+      if (urlMatch && !current.url) current.url = urlMatch[0].slice(0, 400);
+    }
+  }
+
+  return entries.slice(0, 20);
+}
+
+function parseCertificationEntries(lines: string[]): ResumeCertificationItem[] {
+  const certs: ResumeCertificationItem[] = [];
+  for (const raw of lines) {
+    const line = stripBullet(raw);
+    if (!line) continue;
+    const urlMatch = line.match(/https?:\/\/[^\s|,)]+/i);
+    const yearMatch = line.match(/\b(20\d{2}|19\d{2})\b/);
+    const clean = line.replace(/https?:\/\/[^\s|,)]+/i, "").trim();
+    const parts = clean.split(/\s*(?:\||—|–|\s-\s)\s*/).map((s) => s.trim()).filter(Boolean);
+    certs.push({
+      id: `cert-${certs.length + 1}`,
+      name: (parts[0] ?? clean).slice(0, 160),
+      issuer: (parts[1] ?? "").replace(/\b20\d{2}\b/, "").trim().slice(0, 140),
+      date: (parts[2] ?? yearMatch?.[0] ?? "").trim().slice(0, 40),
+      url: urlMatch?.[0]?.slice(0, 400) ?? "",
+    });
+  }
+  return certs.slice(0, 25);
+}
+
 /**
  * Deterministic local resume text parser. Runs with 0 Gemini API calls!
+ * Preserves multi-line bullets, varied headings, and unrecognized sections.
  */
 export function parseResumeTextLocally(
   rawText: string,
@@ -131,6 +415,7 @@ export function parseResumeTextLocally(
   content: ResumeContent;
   missing_fields: string[];
   uncertain_fields: string[];
+  preserved_other_sections: string[];
   confidence: "high" | "medium" | "low";
 } {
   const lines = rawText
@@ -142,57 +427,118 @@ export function parseResumeTextLocally(
   const phoneMatch = rawText.match(/(?:\+?\d{1,3}[\s.-]?)?(?:\(?\d{3,5}\)?[\s.-]?)?\d{3,5}[\s.-]?\d{4}/);
   const linkedinMatch = rawText.match(/https?:\/\/(?:www\.)?linkedin\.com\/in\/[^\s|,)]+/i);
   const githubMatch = rawText.match(/https?:\/\/(?:www\.)?github\.com\/[^\s|,)]+/i);
+  const portfolioMatch = rawText.match(
+    /https?:\/\/(?!(?:www\.)?(?:linkedin|github)\.com\b)[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(?:\/[^\s|,)]*)?/i
+  );
 
-  // First non-contact line is normally the student's name
-  const firstLine = lines[0] ?? "";
-  const guessedName =
-    firstLine.length >= 2 &&
-    firstLine.length <= 60 &&
-    !firstLine.includes("@") &&
-    !/^(resume|curriculum vitae|cv)$/i.test(firstLine)
-      ? firstLine.split(/[|•\-–]/)[0]!.trim()
-      : "";
-
-  const skillsFound = extractSkillsFromText(rawText);
-
-  // Section slicing by common headings
   const headingMap: { key: string; re: RegExp }[] = [
-    { key: "summary", re: /^(?:professional\s+)?(?:summary|objective|profile|about)\b:?/i },
-    { key: "education", re: /^education\b:?/i },
-    { key: "skills", re: /^(?:technical\s+)?skills?\b:?/i },
-    { key: "projects", re: /^(?:selected\s+|key\s+)?projects?\b:?/i },
-    { key: "internships", re: /^internships?\b:?/i },
-    { key: "experience", re: /^(?:work\s+|professional\s+)?experience\b:?/i },
-    { key: "certifications", re: /^certifications?\b:?/i },
-    { key: "achievements", re: /^(?:achievements?|awards?|honors?|honours?)\b:?/i },
-    { key: "extracurriculars", re: /^(?:extracurriculars?|activities|volunteering)\b:?/i },
+    { key: "summary", re: /^(?:professional\s+|career\s+|executive\s+)?(?:summary|objective|profile|about(?:\s+me)?)\s*:?\s*/i },
+    { key: "education", re: /^(?:education|academic\s+background|academics|qualifications?)\s*:?\s*/i },
+    { key: "skills", re: /^(?:technical\s+|core\s+|key\s+)?(?:skills?|competencies|technologies|tech\s+stack|tools\s*(?:&|and)\s*technologies)\s*:?\s*/i },
+    { key: "projects", re: /^(?:selected\s+|key\s+|academic\s+|personal\s+|major\s+)?projects?\s*:?\s*/i },
+    { key: "internships", re: /^(?:internships?|industrial\s+training|summer\s+training)\s*:?\s*/i },
+    { key: "experience", re: /^(?:work\s+|professional\s+|relevant\s+|technical\s+|industry\s+|research\s+|employment\s+)?(?:experience|history)\s*:?\s*/i },
+    { key: "certifications", re: /^(?:certifications?|licenses?\s*(?:&|and)\s*certifications?|online\s+courses|courses\s*(?:&|and)\s*certifications?)\s*:?\s*/i },
+    { key: "achievements", re: /^(?:achievements?|awards?|honors?|honours?|accomplishments?|recognition)\s*:?\s*/i },
+    { key: "extracurriculars", re: /^(?:extracurriculars?|co-?curriculars?|activities|volunteering|positions?\s+of\s+responsibility|clubs?|leadership\s+activities)\s*:?\s*/i },
   ];
 
+  // Recognize full-line headings (not prose sentences mentioning a word like "Experience")
+  function matchHeading(line: string): { key: string; inlineRest: string } | null {
+    for (const h of headingMap) {
+      const m = line.match(h.re);
+      if (!m) continue;
+      const rest = line.slice(m[0].length).trim();
+      // Accept if heading stands alone OR ends with ":" OR is very short inline list (like "Skills: Python, SQL")
+      if (rest.length === 0 || /:$/.test(m[0].trim()) || (h.key === "skills" && rest.includes(","))) {
+        return { key: h.key, inlineRest: rest };
+      }
+    }
+    return null;
+  }
+
+  let guessedName = "";
+  let guessedHeadline = "";
+  let guessedLocation = "";
   const sections: Record<string, string[]> = {};
+  const otherSections: Record<string, string[]> = {};
   let currentKey = "";
-  for (const line of lines.slice(1)) {
-    const matched = headingMap.find((h) => h.re.test(line));
+  let currentOtherLabel = "";
+  let headerEnded = false;
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]!;
+    const matched = matchHeading(line);
     if (matched) {
+      headerEnded = true;
       currentKey = matched.key;
-      const inlineRest = line.replace(matched.re, "").trim();
+      currentOtherLabel = "";
       sections[currentKey] = sections[currentKey] ?? [];
-      if (inlineRest) sections[currentKey]!.push(inlineRest);
+      if (matched.inlineRest) sections[currentKey]!.push(matched.inlineRest);
       continue;
     }
-    if (currentKey) {
+
+    if (headerEnded && isLikelyUnknownHeading(line)) {
+      currentKey = "__other__";
+      currentOtherLabel = line.replace(/:$/, "").trim();
+      otherSections[currentOtherLabel] = otherSections[currentOtherLabel] ?? [];
+      continue;
+    }
+
+    if (!headerEnded) {
+      // Header zone before first section heading
+      if (
+        !guessedName &&
+        line.length >= 2 &&
+        line.length <= 60 &&
+        !line.includes("@") &&
+        !/^https?:\/\//i.test(line) &&
+        !/^(resume|curriculum vitae|cv)$/i.test(line)
+      ) {
+        guessedName = line.split(/[|•—–]/)[0]!.trim();
+        continue;
+      }
+      if (
+        !guessedHeadline &&
+        guessedName &&
+        !line.includes("@") &&
+        !phoneMatch?.includes(line) &&
+        !/^https?:\/\//i.test(line) &&
+        line.length >= 8 &&
+        line.length <= 120 &&
+        !/(?:,|india|usa|uk|remote)/i.test(line)
+      ) {
+        guessedHeadline = line;
+        continue;
+      }
+      if (!guessedLocation && /,\s*[A-Za-z\s]{2,25}$/.test(line) && !line.includes("@") && line.length <= 80) {
+        guessedLocation = line.split("|").find((p) => /,/.test(p) && !p.includes("@") && !/\d{5,}/.test(p))?.trim() ?? "";
+      }
+      continue;
+    }
+
+    if (currentKey === "__other__" && currentOtherLabel) {
+      otherSections[currentOtherLabel]!.push(stripBullet(line));
+    } else if (currentKey) {
       sections[currentKey] = sections[currentKey] ?? [];
       sections[currentKey]!.push(line);
     }
   }
 
-  // Pull raw comma-separated skills inside Skills section if taxonomy missed custom tools
+  const hasDedicatedSkillsSection = Boolean(sections.skills && sections.skills.length > 0);
+  const skillsSourceText = hasDedicatedSkillsSection ? sections.skills!.join("\n") : rawText;
+  const skillsFound = extractSkillsFromText(skillsSourceText);
   const extraSkills: string[] = [];
-  if (sections.skills) {
-    for (const ln of sections.skills) {
-      for (const token of ln.split(/[,;|•]/)) {
-        const clean = token.replace(/^[\-\s:]+/, "").trim();
-        if (clean.length >= 2 && clean.length <= 32 && !/\s{3,}/.test(clean)) {
-          if (!skillsFound.technical.some((s) => s.toLowerCase() === clean.toLowerCase())) {
+  if (hasDedicatedSkillsSection) {
+    for (const ln of sections.skills!) {
+      const cleanedLine = ln.replace(/^[a-zA-Z\s/&]+:\s*/, "");
+      for (const token of cleanedLine.split(/[,;|•]/)) {
+        const clean = token.replace(/^[\-\s:*]+/, "").trim();
+        if (clean.length >= 2 && clean.length <= 40 && clean.split(/\s+/).length <= 4) {
+          if (
+            !skillsFound.technical.some((s) => s.toLowerCase() === clean.toLowerCase()) &&
+            !skillsFound.soft.some((s) => s.toLowerCase() === clean.toLowerCase())
+          ) {
             extraSkills.push(clean);
           }
         }
@@ -200,86 +546,43 @@ export function parseResumeTextLocally(
     }
   }
 
-  const education = (sections.education ?? []).slice(0, 3).map((ln, idx) => {
-    const gpaMatch = ln.match(/(?:gpa|cgpa)[:\s]*([0-9]+(?:\.[0-9]+)?(?:\s*\/\s*[0-9]+(?:\.[0-9]+)?)?)/i);
-    const years = ln.match(/(20\d{2})\s*[-–]\s*(20\d{2}|present|expected)/i);
-    return {
-      id: `edu-${idx + 1}`,
-      institution: ln.slice(0, 140),
-      degree: "",
-      field: "",
-      start_date: years?.[1] ?? "",
-      end_date: years?.[2] ?? "",
-      gpa: gpaMatch?.[1] ?? "",
-      highlights: "",
-    };
-  });
+  const education = parseEducationEntries(sections.education ?? []);
+  const projects = parseProjectEntries(sections.projects ?? []);
+  const internships = parseExperienceEntries(sections.internships ?? [], "Intern", "int");
+  const work_experience = parseExperienceEntries(sections.experience ?? [], "", "exp");
+  const certifications = parseCertificationEntries(sections.certifications ?? []);
+  const achievements = (sections.achievements ?? []).map(stripBullet).filter(Boolean).slice(0, 25);
 
-  const projects = (sections.projects ?? []).slice(0, 5).map((ln, idx) => {
-    const [head, ...rest] = ln.split(/[-–:]/);
-    return {
-      id: `proj-${idx + 1}`,
-      name: (head ?? ln).trim().slice(0, 120),
-      role: "",
-      tech_stack: "",
-      url: "",
-      start_date: "",
-      end_date: "",
-      description: rest.join(" - ").trim().slice(0, 600),
-    };
-  });
-
-  const internships = (sections.internships ?? []).slice(0, 4).map((ln, idx) => ({
-    id: `int-${idx + 1}`,
-    organization: ln.slice(0, 120),
-    role: "Intern",
-    location: "",
-    start_date: "",
-    end_date: "",
-    current: false,
-    description: "",
-  }));
-
-  const work_experience = (sections.experience ?? []).slice(0, 4).map((ln, idx) => ({
-    id: `exp-${idx + 1}`,
-    organization: ln.slice(0, 120),
-    role: "",
-    location: "",
-    start_date: "",
-    end_date: "",
-    current: false,
-    description: "",
-  }));
-
-  const certifications = (sections.certifications ?? []).slice(0, 6).map((ln, idx) => ({
-    id: `cert-${idx + 1}`,
-    name: ln.slice(0, 140),
-    issuer: "",
-    date: "",
-    url: "",
-  }));
+  const extracurriculars = (sections.extracurriculars ?? []).map(stripBullet).filter(Boolean);
+  const preservedOtherLabels: string[] = [];
+  for (const [label, vals] of Object.entries(otherSections)) {
+    const nonEmpty = vals.filter(Boolean);
+    if (nonEmpty.length === 0) continue;
+    preservedOtherLabels.push(label);
+    extracurriculars.push(`[${label}] ${nonEmpty.join(" · ")}`.slice(0, 300));
+  }
 
   const content: ResumeContent = {
     personal: {
-      full_name: guessedName,
-      email: emailMatch?.[0] ?? "",
-      phone: phoneMatch?.[0]?.trim() ?? "",
-      location: "",
-      linkedin_url: linkedinMatch?.[0] ?? "",
-      github_url: githubMatch?.[0] ?? "",
-      portfolio_url: "",
-      headline: "",
+      full_name: guessedName.slice(0, 120),
+      email: emailMatch?.[0]?.slice(0, 180) ?? "",
+      phone: phoneMatch?.[0]?.trim().slice(0, 40) ?? "",
+      location: guessedLocation.slice(0, 120),
+      linkedin_url: linkedinMatch?.[0]?.slice(0, 300) ?? "",
+      github_url: githubMatch?.[0]?.slice(0, 300) ?? "",
+      portfolio_url: portfolioMatch?.[0]?.slice(0, 300) ?? "",
+      headline: guessedHeadline.slice(0, 180),
     },
-    summary: (sections.summary ?? []).join(" ").slice(0, 1000),
+    summary: (sections.summary ?? []).map(stripBullet).join(" ").slice(0, 2000),
     education,
-    technical_skills: Array.from(new Set([...skillsFound.technical, ...extraSkills])).slice(0, 40),
-    soft_skills: skillsFound.soft,
+    technical_skills: Array.from(new Set([...skillsFound.technical, ...extraSkills])).slice(0, 60),
+    soft_skills: skillsFound.soft.slice(0, 40),
     projects,
     internships,
     work_experience,
     certifications,
-    achievements: (sections.achievements ?? []).slice(0, 10),
-    extracurriculars: (sections.extracurriculars ?? []).slice(0, 10),
+    achievements,
+    extracurriculars: extracurriculars.slice(0, 25),
   };
 
   const missing: string[] = [];
@@ -295,11 +598,19 @@ export function parseResumeTextLocally(
   }
 
   const uncertain: string[] = [];
-  if (education.length > 0 && !education[0]!.degree) {
-    uncertain.push("Education lines were captured raw—please split degree, field, and institution.");
+  if (!hasDedicatedSkillsSection && content.technical_skills.length > 0) {
+    uncertain.push("No dedicated Skills heading found—skills were inferred from resume prose. Please review.");
   }
-  if (work_experience.length > 0 || internships.length > 0) {
+  if (education.some((e) => !e.degree || !e.institution)) {
+    uncertain.push("Please confirm degree, field, and institution for each education entry.");
+  }
+  if (work_experience.some((e) => !e.role || !e.organization) || internships.some((e) => !e.organization)) {
     uncertain.push("Please verify organization names, roles, and dates for experience entries.");
+  }
+  if (preservedOtherLabels.length > 0) {
+    uncertain.push(
+      `Additional section(s) preserved under Extracurriculars for review: ${preservedOtherLabels.join(", ")}.`
+    );
   }
 
   const foundScore =
@@ -314,6 +625,7 @@ export function parseResumeTextLocally(
     content,
     missing_fields: missing,
     uncertain_fields: uncertain,
+    preserved_other_sections: preservedOtherLabels,
     confidence: foundScore >= 4 ? "high" : foundScore >= 2 ? "medium" : "low",
   };
 }
@@ -417,7 +729,7 @@ export function auditResumeLocally(content: ResumeContent) {
         ? "Summary is present; keep bullets concise and start with active verbs."
         : "Add a crisp summary to orient readers quickly.",
     structure_notes:
-      "Standard section hierarchy detected (contact, summary, education, skills, projects, experience).",
+      "Standard section hierarchy evaluated (contact, summary, education, skills, projects, experience).",
     completeness_notes:
       missing_info.length === 0
         ? "All core student resume sections are populated."
@@ -438,8 +750,25 @@ export function auditResumeLocally(content: ResumeContent) {
   };
 }
 
+export interface JobMatchScoreBreakdown {
+  has_recognizable_requirements: boolean;
+  skill_coverage_score: number | null;
+  experience_relevance_score: number | null;
+  qualification_evidence_score: number | null;
+  weights: {
+    skill_coverage: number;
+    experience_relevance: number;
+    qualification_evidence: number;
+  };
+  formula_summary: string;
+}
+
 /**
- * Deterministic local Job Description vs Resume matcher (0 Gemini tokens).
+ * Deterministic, explainable Job Description vs Resume matcher (0 Gemini tokens).
+ * Separates:
+ *   1. Skill coverage (explicit profile/resume skills + verified inferred skills)
+ *   2. Experience relevance (projects/internships/work entries referencing JD skills)
+ *   3. Qualification evidence (keyword presence only — NEVER falsely marked verified!)
  */
 export function matchJobLocally(
   resumeContent: ResumeContent | null,
@@ -449,97 +778,230 @@ export function matchJobLocally(
   const jdSkills = extractSkillsFromText(jobDescription);
   const required = Array.from(new Set([...jdSkills.technical, ...jdSkills.soft]));
 
-  const candidateSkillPool = new Set<string>();
-  for (const s of profileSkills) candidateSkillPool.add(s.toLowerCase());
+  const explicitPool = new Set<string>();
+  const evidencePool = new Set<string>();
+  for (const s of profileSkills) explicitPool.add(s.toLowerCase());
+
+  let expBlob = "";
   if (resumeContent) {
-    for (const s of resumeContent.technical_skills) candidateSkillPool.add(s.toLowerCase());
-    for (const s of resumeContent.soft_skills) candidateSkillPool.add(s.toLowerCase());
-    const textBlob = [
-      resumeContent.summary,
+    for (const s of resumeContent.technical_skills) explicitPool.add(s.toLowerCase());
+    for (const s of resumeContent.soft_skills) explicitPool.add(s.toLowerCase());
+    expBlob = [
       ...resumeContent.projects.map((p) => `${p.name} ${p.tech_stack} ${p.description}`),
-      ...resumeContent.internships.map((i) => `${i.role} ${i.description}`),
-      ...resumeContent.work_experience.map((w) => `${w.role} ${w.description}`),
+      ...resumeContent.internships.map((i) => `${i.role} ${i.organization} ${i.description}`),
+      ...resumeContent.work_experience.map((w) => `${w.role} ${w.organization} ${w.description}`),
     ].join(" ");
-    const inferred = extractSkillsFromText(textBlob);
+    const inferred = extractSkillsFromText(expBlob);
     for (const s of [...inferred.technical, ...inferred.soft]) {
-      candidateSkillPool.add(s.toLowerCase());
+      evidencePool.add(s.toLowerCase());
     }
   }
 
+  const combinedPool = new Set<string>([...explicitPool, ...evidencePool]);
   const matching_skills: string[] = [];
   const missing_skills: string[] = [];
 
   for (const req of required) {
-    if (candidateSkillPool.has(req.toLowerCase())) {
-      matching_skills.push(req);
-    } else {
-      missing_skills.push(req);
-    }
+    if (combinedPool.has(req.toLowerCase())) matching_skills.push(req);
+    else missing_skills.push(req);
   }
 
-  const match_score =
-    required.length > 0
-      ? Math.round((matching_skills.length / required.length) * 100)
-      : 0;
+  const degreeMentioned = /\b(b\.?\s?tech|b\.?\s?e\.?|b\.?\s?sc|m\.?\s?tech|m\.?\s?sc|bachelor|master|ph\.?\s?d|diploma|computer science)\b/i.test(jobDescription);
+  const studentHasEdu = Boolean(resumeContent && resumeContent.education.length > 0);
+  const eduText = resumeContent
+    ? resumeContent.education.map((e) => `${e.degree} ${e.field} ${e.institution}`).join(" ")
+    : "";
+  const hasDegreeKeywordMatch =
+    studentHasEdu &&
+    degreeMentioned &&
+    (DEGREE_RE.test(eduText) || /computer science|engineering|information technology/i.test(eduText));
 
+  const qualification_match = degreeMentioned
+    ? hasDegreeKeywordMatch
+      ? "Education keyword detected on your resume (not externally verified — confirm your degree and graduation year match the posting)."
+      : studentHasEdu
+      ? "You have an education entry listed, though no matching degree keyword was detected automatically. Please verify manually."
+      : "The job description references a degree requirement, and no education section was found on your resume."
+    : "No explicit degree requirement detected in the job description text.";
+
+  if (required.length === 0) {
+    const score_breakdown: JobMatchScoreBreakdown = {
+      has_recognizable_requirements: false,
+      skill_coverage_score: null,
+      experience_relevance_score: null,
+      qualification_evidence_score: null,
+      weights: { skill_coverage: 0, experience_relevance: 0, qualification_evidence: 0 },
+      formula_summary: "No recognizable skill requirements were detected in the job description; a numeric percentage cannot be calculated reliably.",
+    };
+    return {
+      match_score: 0,
+      has_recognizable_requirements: false,
+      score_breakdown,
+      required_skills: [] as string[],
+      matching_skills: [] as string[],
+      missing_skills: [] as string[],
+      relevant_experience: [] as string[],
+      qualification_match,
+      improvement_areas: ["Paste a more detailed job description containing specific technical or soft skill requirements."],
+      recommendations: [
+        "Include the posting's Requirements / Qualifications section so matching can evaluate concrete skills and experience.",
+      ],
+      explanation: score_breakdown.formula_summary,
+    };
+  }
+
+  // 1. Skill coverage
+  const skillCoverage = Math.round((matching_skills.length / required.length) * 100);
+
+  // 2. Experience relevance (evidence inside projects, internships, work entries)
+  const skillsEvidencedInWork = required.filter((req) => evidencePool.has(req.toLowerCase()));
   const relevant_experience: string[] = [];
   if (resumeContent) {
     for (const pr of resumeContent.projects) {
-      if (matching_skills.some((s) => `${pr.name} ${pr.tech_stack} ${pr.description}`.toLowerCase().includes(s.toLowerCase()))) {
-        relevant_experience.push(`Project: ${pr.name}`);
+      const text = `${pr.name} ${pr.tech_stack} ${pr.description}`;
+      const matchedInProj = extractSkillsFromText(text);
+      const hits = [...matchedInProj.technical, ...matchedInProj.soft].filter((s) =>
+        required.some((r) => r.toLowerCase() === s.toLowerCase())
+      );
+      if (hits.length > 0) {
+        relevant_experience.push(`Project: ${pr.name} (${hits.join(", ")})`);
       }
     }
     for (const ex of [...resumeContent.internships, ...resumeContent.work_experience]) {
-      relevant_experience.push(`${ex.role || "Experience"} at ${ex.organization}`);
+      const text = `${ex.role} ${ex.organization} ${ex.description}`;
+      const matchedInEx = extractSkillsFromText(text);
+      const hits = [...matchedInEx.technical, ...matchedInEx.soft].filter((s) =>
+        required.some((r) => r.toLowerCase() === s.toLowerCase())
+      );
+      if (hits.length > 0) {
+        relevant_experience.push(`${ex.role || "Experience"} at ${ex.organization} (${hits.join(", ")})`);
+      }
     }
   }
+  const experienceRelevance = Math.round((skillsEvidencedInWork.length / required.length) * 100);
 
-  const degreeMentioned = /\b(b\.?tech|b\.?e\.?|b\.?sc|m\.?tech|m\.?sc|bachelor|master|computer science)\b/i.test(jobDescription);
-  const studentHasEdu = Boolean(resumeContent && resumeContent.education.length > 0);
-  const qualification_match = degreeMentioned
-    ? studentHasEdu
-      ? "Your resume includes formal education; confirm your degree matches the posting's requirement."
-      : "The job description references a degree; add your education section to your resume."
-    : "No specific degree constraint detected in the job description text.";
+  // 3. Qualification evidence (keyword presence only — NOT verification)
+  const qualificationScore: number | null = degreeMentioned
+    ? hasDegreeKeywordMatch
+      ? 100
+      : studentHasEdu
+      ? 50
+      : 0
+    : null;
 
-  const improvement_areas = missing_skills.slice(0, 6).map((s) => `Build demonstrable evidence for ${s}`);
+  const weights =
+    qualificationScore !== null
+      ? { skill_coverage: 0.65, experience_relevance: 0.25, qualification_evidence: 0.1 }
+      : { skill_coverage: 0.72, experience_relevance: 0.28, qualification_evidence: 0 };
+
+  const weightedScore = Math.round(
+    skillCoverage * weights.skill_coverage +
+      experienceRelevance * weights.experience_relevance +
+      (qualificationScore ?? 0) * weights.qualification_evidence
+  );
+
+  const formulaParts = [
+    `Skill coverage (${Math.round(weights.skill_coverage * 100)}%): ${matching_skills.length}/${required.length} (${skillCoverage}%)`,
+    `Experience relevance (${Math.round(weights.experience_relevance * 100)}%): ${skillsEvidencedInWork.length}/${required.length} evidenced in projects/experience (${experienceRelevance}%)`,
+  ];
+  if (qualificationScore !== null) {
+    formulaParts.push(
+      `Qualification evidence (10%): ${qualificationScore}% (keyword check only, not externally verified)`
+    );
+  }
+  const formula_summary = `Weighted score ${weightedScore}% = ${formulaParts.join(" · ")}.`;
+
+  const score_breakdown: JobMatchScoreBreakdown = {
+    has_recognizable_requirements: true,
+    skill_coverage_score: skillCoverage,
+    experience_relevance_score: experienceRelevance,
+    qualification_evidence_score: qualificationScore,
+    weights,
+    formula_summary,
+  };
+
+  const improvement_areas = missing_skills.slice(0, 6).map((s) => `Add demonstrable evidence for ${s}`);
   const recommendations =
     missing_skills.length > 0
       ? [
-          `Prioritize adding real hands-on practice with ${missing_skills.slice(0, 3).join(", ")}.`,
-          "Highlight matching projects and exact keywords already true in your experience.",
+          `Prioritize hands-on practice with missing requirement(s): ${missing_skills.slice(0, 3).join(", ")}.`,
+          skillsEvidencedInWork.length < matching_skills.length
+            ? "Some matching skills are listed only in your skills section—add project or internship descriptions demonstrating them."
+            : "Keep highlighting concrete outcomes for the matching projects already shown on your resume.",
         ]
-      : ["Your recorded skills cover all detected keywords in this job description—focus on quantifiable project impact."];
+      : [
+          "All detected skill keywords are covered. Strengthen your application with specific, truthful project outcomes.",
+        ];
 
   return {
-    match_score,
+    match_score: Math.min(100, Math.max(0, weightedScore)),
+    has_recognizable_requirements: true,
+    score_breakdown,
     required_skills: required,
     matching_skills,
     missing_skills,
-    relevant_experience: relevant_experience.slice(0, 8),
+    relevant_experience: relevant_experience.slice(0, 10),
     qualification_match,
     improvement_areas,
     recommendations,
-    explanation:
-      required.length > 0
-        ? `Deterministic keyword comparison matched ${matching_skills.length} of ${required.length} detected skills (${match_score}%).`
-        : "No standard technical/soft skill keywords were detected automatically in the job description.",
+    explanation: formula_summary,
   };
 }
 
 /**
  * Deterministic local Skill Gap calculator (0 Gemini tokens).
+ * - NEVER silently assigns a generic Software Developer matrix for unknown roles!
+ * - Derives requirements from a supplied job description when available.
+ * - Uses exact taxonomy matching (not substring prefix matching) to separate
+ *   explicitly listed skills from skills merely mentioned in project descriptions.
  */
 export function computeSkillGapLocally(
   resumeContent: ResumeContent | null,
   profileSkills: string[],
   targetRole: string,
-  catalog: { title: string; skill_tags: string[]; external_url: string }[]
+  catalog: { title: string; skill_tags: string[]; external_url: string }[],
+  jobDescription?: string | null
 ) {
-  const matchedMatrix =
-    ROLE_SKILL_MATRIX.find((m) => m.match.test(targetRole)) ??
-    ROLE_SKILL_MATRIX[ROLE_SKILL_MATRIX.length - 1]!;
-  const required_skills = matchedMatrix.skills;
+  let required_skills: string[] = [];
+  let requirement_source: "role_matrix" | "job_description" | "none" = "none";
+  let matched_role: string | null = null;
+
+  const jdText = jobDescription?.trim() ?? "";
+  if (jdText.length >= 20) {
+    const jdExtracted = extractSkillsFromText(jdText);
+    const derived = Array.from(new Set([...jdExtracted.technical, ...jdExtracted.soft]));
+    if (derived.length > 0) {
+      required_skills = derived;
+      requirement_source = "job_description";
+      matched_role = targetRole.trim() || "Provided Job Description";
+    }
+  }
+
+  if (required_skills.length === 0) {
+    const matchedMatrix = ROLE_SKILL_MATRIX.find((m) => m.match.test(targetRole));
+    if (matchedMatrix) {
+      required_skills = matchedMatrix.skills;
+      requirement_source = "role_matrix";
+      matched_role = matchedMatrix.label;
+    }
+  }
+
+  if (required_skills.length === 0) {
+    return {
+      needs_clarification: true,
+      clarification_reason: `I don't have a built-in skill matrix for "${targetRole}". Please choose a closer role (${SUPPORTED_ROLE_LABELS.join(", ")}) or paste a job description so I can derive real requirements without guessing.`,
+      requirement_source: "none" as const,
+      matched_role: null,
+      required_skills: [] as string[],
+      current_skills: [] as string[],
+      partially_matching_skills: [] as string[],
+      strengths: [] as string[],
+      skill_gaps: [] as string[],
+      improvement_plan: [] as string[],
+      recommended_resources: [] as { title: string; reason: string; url: string }[],
+      recommended_projects: [] as { title: string; description: string; skills_practiced: string[] }[],
+    };
+  }
 
   const explicitSkills = new Set<string>();
   for (const s of profileSkills) explicitSkills.add(s.toLowerCase());
@@ -548,15 +1010,19 @@ export function computeSkillGapLocally(
     for (const s of resumeContent.soft_skills) explicitSkills.add(s.toLowerCase());
   }
 
-  // Partially matching = mentioned in project/experience descriptions rather than listed explicitly
-  const contextText = resumeContent
+  // Extract skills mentioned ONLY inside descriptions/projects/experience (exact taxonomy matching!)
+  const descriptionBlob = resumeContent
     ? [
         resumeContent.summary,
         ...resumeContent.projects.map((p) => `${p.name} ${p.tech_stack} ${p.description}`),
-        ...resumeContent.internships.map((i) => i.description),
-        ...resumeContent.work_experience.map((w) => w.description),
-      ].join(" ").toLowerCase()
+        ...resumeContent.internships.map((i) => `${i.role} ${i.description}`),
+        ...resumeContent.work_experience.map((w) => `${w.role} ${w.description}`),
+      ].join(" ")
     : "";
+  const descriptionExtracted = extractSkillsFromText(descriptionBlob);
+  const mentionedOnlyPool = new Set<string>(
+    [...descriptionExtracted.technical, ...descriptionExtracted.soft].map((s) => s.toLowerCase())
+  );
 
   const current_skills: string[] = [];
   const partially_matching_skills: string[] = [];
@@ -566,7 +1032,7 @@ export function computeSkillGapLocally(
     const low = req.toLowerCase();
     if (explicitSkills.has(low)) {
       current_skills.push(req);
-    } else if (contextText && contextText.includes(low.split(" ")[0]!)) {
+    } else if (mentionedOnlyPool.has(low)) {
       partially_matching_skills.push(req);
     } else {
       skill_gaps.push(req);
@@ -575,34 +1041,53 @@ export function computeSkillGapLocally(
 
   const gapLower = new Set(skill_gaps.map((g) => g.toLowerCase()));
   const recommended_resources = catalog
-    .filter((r) => (r.skill_tags ?? []).some((t) => gapLower.has(t.toLowerCase())))
-    .slice(0, 5)
-    .map((r) => ({
-      title: r.title,
-      reason: `Covers missing skills: ${r.skill_tags.filter((t) => gapLower.has(t.toLowerCase())).join(", ")}`,
-      url: r.external_url,
+    .map((r) => {
+      const matchedGaps = (r.skill_tags ?? []).filter((t) => gapLower.has(t.toLowerCase()));
+      return { resource: r, matchedGaps };
+    })
+    .filter((item) => item.matchedGaps.length > 0)
+    .slice(0, 6)
+    .map(({ resource, matchedGaps }) => ({
+      title: resource.title,
+      reason: `Addresses missing requirement(s): ${matchedGaps.join(", ")}`,
+      url: resource.external_url,
     }));
 
-  const improvement_plan = skill_gaps.slice(0, 4).map((skill, idx) =>
-    `Step ${idx + 1}: Learn core fundamentals of ${skill} and build one small verified project or module using it.`
-  );
+  const improvement_plan: string[] = [];
+  for (const partial of partially_matching_skills.slice(0, 2)) {
+    improvement_plan.push(
+      `[Confirm & list] ${partial} appears in your project/experience text—if proficient, add it explicitly to your Skills section.`
+    );
+  }
+  skill_gaps.slice(0, 4).forEach((skill, idx) => {
+    const matchingRes = recommended_resources.find((r) =>
+      r.reason.toLowerCase().includes(skill.toLowerCase())
+    );
+    improvement_plan.push(
+      `Step ${idx + 1} (${skill}): Build foundational hands-on practice with ${skill}${matchingRes ? ` using "${matchingRes.title}"` : ""} and document one small project demonstrating it.`
+    );
+  });
 
   const recommended_projects =
     skill_gaps.length > 0
       ? [
           {
-            title: `${targetRole} Practice Project`,
-            description: `Build a small, documented end-to-end project demonstrating ${skill_gaps.slice(0, 3).join(", ")}.`,
+            title: `${matched_role} Gap-Closing Project`,
+            description: `Build a small, documented end-to-end project focused specifically on missing requirement(s): ${skill_gaps.slice(0, 3).join(", ")}.`,
             skills_practiced: skill_gaps.slice(0, 4),
           },
         ]
       : [];
 
   return {
+    needs_clarification: false,
+    clarification_reason: null,
+    requirement_source,
+    matched_role,
     required_skills,
     current_skills,
     partially_matching_skills,
-    strengths: current_skills.map((s) => `Verified skill: ${s}`),
+    strengths: current_skills.map((s) => `Explicitly listed skill: ${s}`),
     skill_gaps,
     improvement_plan,
     recommended_resources,

@@ -733,8 +733,14 @@ export function JarvisProvider({ children }: { children: React.ReactNode }) {
         scheduleWakeResume(400);
         return;
       }
-      // Exponential backoff on transient network/recognition failures
+      // Bounded exponential backoff on transient network/recognition failures
       wakeRetryCountRef.current += 1;
+      if (wakeRetryCountRef.current > 5) {
+        setIsWakeEngineActive(false);
+        setState("ERROR");
+        setStatusNote("Wake listener paused — tap mic to retry");
+        return;
+      }
       const delay = Math.min(8000, 800 * Math.pow(1.6, wakeRetryCountRef.current));
       setState("RECOVERING");
       setStatusNote("Restarting wake listener");
@@ -757,6 +763,12 @@ export function JarvisProvider({ children }: { children: React.ReactNode }) {
     } catch {
       stopRecognition();
       wakeRetryCountRef.current += 1;
+      if (wakeRetryCountRef.current > 5) {
+        setIsWakeEngineActive(false);
+        setState("ERROR");
+        setStatusNote("Wake listener paused — tap mic to retry");
+        return;
+      }
       setState("RECOVERING");
       setStatusNote("Waiting for microphone");
       scheduleWakeResume(Math.min(6000, 1000 * wakeRetryCountRef.current));

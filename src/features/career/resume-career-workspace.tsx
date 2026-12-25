@@ -376,6 +376,7 @@ export function ResumeCareerWorkspace({
 
   // --- Skill Gap state ---
   const [targetRole, setTargetRole] = React.useState("");
+  const [gapJobDescription, setGapJobDescription] = React.useState("");
   const [gapLoading, setGapLoading] = React.useState(false);
   const [gapError, setGapError] = React.useState<string | null>(null);
 
@@ -387,7 +388,11 @@ export function ResumeCareerWorkspace({
       const res = await fetch("/api/career/skill-gap", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ resume_id: selectedId, target_role: targetRole }),
+        body: JSON.stringify({
+          resume_id: selectedId,
+          target_role: targetRole,
+          job_description: gapJobDescription.trim() || null,
+        }),
       });
       const json = (await res.json().catch(() => ({}))) as {
         analysis?: SkillGapAnalysisRecord;
@@ -1482,20 +1487,29 @@ export function ResumeCareerWorkspace({
               </div>
             </CardHeader>
             <CardContent>
-              <form onSubmit={handleRunSkillGap} className="flex flex-col sm:flex-row gap-3 items-end">
-                <div className="flex-1 w-full">
-                  <Input
-                    label="Target role"
-                    value={targetRole}
-                    onChange={(e) => setTargetRole(e.target.value)}
-                    placeholder="e.g. Full-Stack Software Developer, Data Analyst, ML Engineer"
-                    required
-                  />
+              <form onSubmit={handleRunSkillGap} className="space-y-3">
+                <div className="flex flex-col sm:flex-row gap-3 items-end">
+                  <div className="flex-1 w-full">
+                    <Input
+                      label="Target role"
+                      value={targetRole}
+                      onChange={(e) => setTargetRole(e.target.value)}
+                      placeholder="e.g. Full-Stack Developer, Backend Developer, Data Analyst, ML Engineer"
+                      required
+                    />
+                  </div>
+                  <Button type="submit" loading={gapLoading}>
+                    <Target className="h-4 w-4" />
+                    Analyze skill gaps
+                  </Button>
                 </div>
-                <Button type="submit" loading={gapLoading}>
-                  <Target className="h-4 w-4" />
-                  Analyze skill gaps
-                </Button>
+                <Textarea
+                  label="Optional job description (recommended for custom or unlisted roles)"
+                  value={gapJobDescription}
+                  onChange={(e) => setGapJobDescription(e.target.value)}
+                  placeholder="Paste a job description to derive exact requirements instead of relying on built-in role matrices."
+                  className="min-h-[84px]"
+                />
               </form>
               {gapError && <Alert variant="danger" className="mt-3">{gapError}</Alert>}
             </CardContent>

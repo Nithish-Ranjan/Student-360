@@ -92,7 +92,16 @@ export default async function PublicPortfolioPage({
   const internItems = pf.internships ?? [];
   const certItems = pf.certifications ?? [];
   const softSkills = pf.soft_skills ?? [];
+  const extracurriculars = pf.extracurriculars ?? [];
   const resumeProjects = pf.resume_projects ?? [];
+  // Merge profile skills & synced resume technical_skills (case-insensitive dedup; RPC gates both by show_skills)
+  const mergedTechnicalSkills = Array.from(
+    new Map(
+      [...(pf.skills ?? []), ...(pf.technical_skills ?? [])]
+        .filter((s) => typeof s === "string" && s.trim().length > 0)
+        .map((s) => [s.trim().toLowerCase(), s.trim()])
+    ).values()
+  );
 
   const renderSection = (key: PortfolioSectionKey) => {
     switch (key) {
@@ -193,7 +202,7 @@ export default async function PublicPortfolioPage({
         );
 
       case "skills":
-        if (pf.skills.length === 0 && softSkills.length === 0 && pf.interests.length === 0) return null;
+        if (mergedTechnicalSkills.length === 0 && softSkills.length === 0 && pf.interests.length === 0) return null;
         return (
           <section key="skills" className="grid grid-cols-1 md:grid-cols-12 gap-6 py-10 border-t border-border">
             <div className="md:col-span-4">
@@ -205,13 +214,13 @@ export default async function PublicPortfolioPage({
               </h2>
             </div>
             <div className="md:col-span-8 space-y-5">
-              {pf.skills.length > 0 && (
+              {mergedTechnicalSkills.length > 0 && (
                 <div className="space-y-2">
                   <p className="text-xs font-semibold uppercase tracking-[0.12em] text-ink-muted">
                     Technical Skills
                   </p>
                   <div className="flex flex-wrap gap-2">
-                    {pf.skills.map((s) => (
+                    {mergedTechnicalSkills.map((s) => (
                       <Badge key={s} variant="emerald" className="px-3 py-1 text-[12.5px]">
                         {s}
                       </Badge>
@@ -447,7 +456,7 @@ export default async function PublicPortfolioPage({
         );
 
       case "achievements":
-        if (pf.achievements.length === 0) return null;
+        if (pf.achievements.length === 0 && extracurriculars.length === 0) return null;
         return (
           <section key="achievements" className="grid grid-cols-1 md:grid-cols-12 gap-6 py-10 border-t border-border">
             <div className="md:col-span-4">
@@ -455,20 +464,41 @@ export default async function PublicPortfolioPage({
                 Highlights
               </p>
               <h2 className="mt-1.5 font-display text-2xl font-medium text-ink">
-                Achievements
+                Achievements &amp; Activities
               </h2>
             </div>
-            <ul className="md:col-span-8 space-y-2.5">
-              {pf.achievements.map((a, i) => (
-                <li
-                  key={i}
-                  className="rounded-[var(--radius-md)] bg-surface border border-border px-4 py-3 text-sm text-ink-secondary flex items-start gap-3"
-                >
-                  <span className="mt-1.5 h-1.5 w-1.5 rounded-full bg-gold shrink-0" />
-                  <span>{a}</span>
-                </li>
-              ))}
-            </ul>
+            <div className="md:col-span-8 space-y-4">
+              {pf.achievements.length > 0 && (
+                <ul className="space-y-2.5">
+                  {pf.achievements.map((a, i) => (
+                    <li
+                      key={i}
+                      className="rounded-[var(--radius-md)] bg-surface border border-border px-4 py-3 text-sm text-ink-secondary flex items-start gap-3"
+                    >
+                      <span className="mt-1.5 h-1.5 w-1.5 rounded-full bg-gold shrink-0" />
+                      <span>{a}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {extracurriculars.length > 0 && (
+                <div className="space-y-2">
+                  <p className="text-xs font-semibold uppercase tracking-[0.12em] text-ink-muted">
+                    Activities &amp; Additional Sections
+                  </p>
+                  <ul className="space-y-2">
+                    {extracurriculars.map((item, i) => (
+                      <li
+                        key={i}
+                        className="rounded-[var(--radius-md)] bg-surface border border-border-subtle px-4 py-2.5 text-sm text-ink-secondary"
+                      >
+                        {item}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
           </section>
         );
 

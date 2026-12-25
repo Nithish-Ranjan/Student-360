@@ -288,9 +288,40 @@ export async function POST(request: Request) {
           schema: extractionResultSchema,
         });
         finalTitle = enriched.suggested_title || localParsed.title;
-        finalContent = enriched.content;
+        // Preserve any non-empty section from local parsing if Gemini omitted it
+        const lc = localParsed.content;
+        const ec = enriched.content;
+        finalContent = {
+          personal: {
+            full_name: ec.personal.full_name || lc.personal.full_name,
+            email: ec.personal.email || lc.personal.email,
+            phone: ec.personal.phone || lc.personal.phone,
+            location: ec.personal.location || lc.personal.location,
+            linkedin_url: ec.personal.linkedin_url || lc.personal.linkedin_url,
+            github_url: ec.personal.github_url || lc.personal.github_url,
+            portfolio_url: ec.personal.portfolio_url || lc.personal.portfolio_url,
+            headline: ec.personal.headline || lc.personal.headline,
+          },
+          summary: ec.summary || lc.summary,
+          education: ec.education.length > 0 ? ec.education : lc.education,
+          technical_skills: Array.from(new Set([...ec.technical_skills, ...lc.technical_skills])).slice(0, 60),
+          soft_skills: Array.from(new Set([...ec.soft_skills, ...lc.soft_skills])).slice(0, 40),
+          projects: ec.projects.length > 0 ? ec.projects : lc.projects,
+          internships: ec.internships.length > 0 ? ec.internships : lc.internships,
+          work_experience: ec.work_experience.length > 0 ? ec.work_experience : lc.work_experience,
+          certifications: ec.certifications.length > 0 ? ec.certifications : lc.certifications,
+          achievements: ec.achievements.length > 0 ? ec.achievements : lc.achievements,
+          extracurriculars: ec.extracurriculars.length > 0 ? ec.extracurriculars : lc.extracurriculars,
+        };
         finalMissing = enriched.missing_fields;
-        finalUncertain = enriched.uncertain_fields;
+        finalUncertain = Array.from(
+          new Set([
+            ...enriched.uncertain_fields,
+            ...(extractedText.length > 9500
+              ? ["Document exceeded 9,500 characters; later pages were merged using local parsing. Please review carefully."]
+              : []),
+          ])
+        );
         modelUsed = model;
       } catch (err) {
         // Honest fallback: keep real local extraction instead of failing!

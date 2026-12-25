@@ -16,6 +16,7 @@ export class AIOrchestratorError extends Error {
   code:
     | "UNCONFIGURED"
     | "RATE_LIMITED"
+    | "QUOTA_EXHAUSTED"
     | "CIRCUIT_OPEN"
     | "TIMEOUT"
     | "UNAVAILABLE"
@@ -111,12 +112,15 @@ interface QueuedTask {
 /**
  * Centralized single-key Gemini Orchestrator designed for a FREE API budget:
  * - Single GoogleGenAI client shared across JARVIS_AI & STUDENT_AI
- * - Shared sliding-window RPM rate limiter (default 12 RPM)
+ * - Per-server-instance in-memory sliding-window RPM limiter (default 10 RPM for free tier)
+ *   NOTE: In-memory limits & telemetry are scoped to ONE server instance; in multi-instance
+ *   serverless deployments (e.g. Vercel), they are NOT globally enforced across instances.
  * - Priority queue: JARVIS_AI always executes ahead of STUDENT_AI
  * - Controlled concurrency (1 slot reserved for JARVIS_AI while background runs)
- * - Request timeouts, bounded exponential backoff + jitter on 429/503/500
+ * - Request timeouts, bounded exponential backoff + jitter on transient 503/500/429 bursts
+ * - Zero retries on exhausted quota (QUOTA_EXHAUSTED) so local fallbacks respond immediately
  * - In-flight request deduplication for identical concurrent calls
- * - Fast-fail circuit breaker (30s cooldown after 3 consecutive transient outages)
+ * - Fast-fail circuit breaker (30s cooldown after 3 transient outages; 60s on quota exhaustion)
  */
 export class CentralAIOrchestrator {
   private client: GoogleGenAI | null = null;
@@ -142,7 +146,7 @@ export class CentralAIOrchestrator {
   private drainTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(options?: { maxRpm?: number; maxConcurrent?: number }) {
-    this.maxRpm = options?.maxRpm ?? (Number(process.env.GEMINI_MAX_RPM) || 12);
+    this.maxRpm = options?.maxRpm ?? (Number(process.env.GEMINI_MAX_RPM) || 10);
     this.maxConcurrent = options?.maxConcurrent ?? 2;
   }
 
@@ -178,6 +182,7 @@ export class CentralAIOrchestrator {
       configured: this.isConfigured(),
       keyStrategy: "single_shared_GEMINI_API_KEY",
       rateLimit: {
+        scope: "per_server_instance_in_memory",
         maxRpm: this.maxRpm,
         usedLastMinute: this.callTimestamps.length,
         remainingThisMinute: Math.max(0, this.maxRpm - this.callTimestamps.length),
@@ -302,6 +307,22 @@ export class CentralAIOrchestrator {
       );
     }
     if (status === 429) {
+      const lowerMsg = msg.toLowerCase();
+      const isHardQuota =
+        lowerMsg.includes("exceeded your current quota") ||
+        lowerMsg.includes("resource_exhausted") ||
+        lowerMsg.includes("perday") ||
+        lowerMsg.includes("daily limit") ||
+        lowerMsg.includes("quota exceeded");
+      if (isHardQuota) {
+        return new AIOrchestratorError(
+          "QUOTA_EXHAUSTED",
+          "Gemini API quota exhausted.",
+          "Gemini quota is exhausted for now. Using local processing without retrying.",
+          429,
+          false
+        );
+      }
       return new AIOrchestratorError(
         "RATE_LIMITED",
         "Gemini free-tier rate limit reached.",
@@ -488,11 +509,21 @@ export class CentralAIOrchestrator {
           const mapped = this.mapError(err, cfg.model);
           lastError = mapped;
 
-          if (mapped.code === "RATE_LIMITED") {
+          if (mapped.code === "RATE_LIMITED" || mapped.code === "QUOTA_EXHAUSTED") {
             aiTelemetry.recordRateLimited(request.service);
           }
 
-          const shouldRetry = mapped.retryable && attempt < cfg.maxRetries;
+          // Hard quota exhaustion opens circuit breaker immediately and NEVER retries!
+          if (mapped.code === "QUOTA_EXHAUSTED") {
+            this.consecutiveFailures = this.circuitThreshold;
+            this.circuitOpenUntil = Date.now() + 60_000;
+            aiTelemetry.recordError(request.service);
+            throw mapped;
+          }
+
+          // Cap short-term 429 retries at 1 attempt to avoid hammering the free tier
+          const maxAllowedAttempts = mapped.code === "RATE_LIMITED" ? Math.min(1, cfg.maxRetries) : cfg.maxRetries;
+          const shouldRetry = mapped.retryable && attempt < maxAllowedAttempts;
           if (shouldRetry) {
             attempt += 1;
             aiTelemetry.recordRetry(request.service);

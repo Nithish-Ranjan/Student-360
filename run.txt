@@ -21,11 +21,12 @@ STUDENT 360 — Phase 1 & Phase 2 Setup & Execution Guide
 
    Optional Hybrid AI / Gemini orchestrator tuning (uses the single shared GEMINI_API_KEY):
      GEMINI_MODEL=gemini-3.5-flash-lite
-     GEMINI_MAX_RPM=12
+     GEMINI_MAX_RPM=10
      JARVIS_GEMINI_MODEL=gemini-3.5-flash-lite
      JARVIS_MAX_OUTPUT_TOKENS=300
      STUDENT_AI_GEMINI_MODEL=gemini-3.5-flash-lite
      STUDENT_AI_MAX_OUTPUT_TOKENS=1000
+     NOTE: In-memory RPM limits & telemetry are per server instance, not global across serverless replicas.
 
    Health / telemetry endpoint (authenticated read-only, no keys or PII):
      GET /api/ai/status

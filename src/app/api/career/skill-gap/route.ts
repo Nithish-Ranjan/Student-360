@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { handleApiError, requireAuthenticatedUser } from "@/lib/security/auth";
 import { ensureStudentProfileRow } from "@/lib/security/profile";
-import { computeSkillGapLocally } from "@/lib/ai/local-nlp";
+import { computeSkillGapLocally, SUPPORTED_ROLE_LABELS } from "@/lib/ai/local-nlp";
 import { aiTelemetry } from "@/lib/ai/telemetry";
 import {
   computeAnalysisInputHash,
@@ -89,8 +89,9 @@ export async function POST(request: Request) {
 
     // 1. CACHE CHECK (0 Gemini tokens!)
     const inputHash = computeAnalysisInputHash([
-      "skill_gap_v2",
+      "skill_gap_v3",
       parsed.data.target_role.toLowerCase(),
+      parsed.data.job_description ?? "",
       profileSkills,
       resumeText,
     ]);
@@ -119,8 +120,22 @@ export async function POST(request: Request) {
       resumeContent,
       profileSkills,
       parsed.data.target_role,
-      (catalog ?? []) as { title: string; skill_tags: string[]; external_url: string }[]
+      (catalog ?? []) as { title: string; skill_tags: string[]; external_url: string }[],
+      parsed.data.job_description
     );
+
+    if (localGap.needs_clarification) {
+      aiTelemetry.recordRequest("STUDENT_AI");
+      aiTelemetry.recordLocalHandled("STUDENT_AI");
+      return NextResponse.json(
+        {
+          error: localGap.clarification_reason,
+          needsClarification: true,
+          supportedRoles: SUPPORTED_ROLE_LABELS,
+        },
+        { status: 422 }
+      );
+    }
 
     let improvement_plan = localGap.improvement_plan;
     let recommended_projects = localGap.recommended_projects;
@@ -203,6 +218,8 @@ export async function POST(request: Request) {
 
     return NextResponse.json({
       analysis: saved,
+      requirementSource: localGap.requirement_source,
+      matchedRole: localGap.matched_role,
       verified: true,
       cached: false,
       mode: modelUsed === "local-deterministic" ? "local" : "hybrid",
