@@ -105,6 +105,11 @@ export const resumeCreateSchema = z.object({
     .default("classic_editorial"),
   is_primary: z.boolean().optional(),
   content: resumeContentSchema.optional(),
+  source_file_path: optStr(500),
+  source_file_name: optStr(240),
+  source_file_mime: optStr(160),
+  source_file_hash: optStr(128),
+  extraction_status: z.enum(["manual", "extracted", "reviewed"]).optional(),
 });
 
 export const resumeUpdateSchema = z
@@ -290,6 +295,25 @@ export const portfolioUpdateSchema = z.object({
   show_career_goals: z.boolean().optional(),
   show_achievements: z.boolean().optional(),
   show_projects: z.boolean().optional(),
+  show_education: z.boolean().optional(),
+  show_experience: z.boolean().optional(),
+  show_internships: z.boolean().optional(),
+  show_certifications: z.boolean().optional(),
+  section_order: z
+    .array(
+      z.enum([
+        "about",
+        "education",
+        "skills",
+        "experience",
+        "internships",
+        "projects",
+        "certifications",
+        "achievements",
+      ])
+    )
+    .max(10)
+    .optional(),
   social_links: z
     .object({
       github: optUrl,

@@ -45,7 +45,7 @@ export function Modal({
       />
       <div
         className={cn(
-          "relative z-10 w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-[var(--radius-xl)] bg-surface-elevated border border-border shadow-lg",
+          "modal-enter relative z-10 w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-[var(--radius-xl)] bg-surface border border-border shadow-lg",
           className
         )}
       >

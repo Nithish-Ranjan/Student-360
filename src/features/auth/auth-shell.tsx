@@ -18,8 +18,8 @@ export function AuthShell({
       <main className="lg:col-span-6 xl:col-span-5 flex flex-col justify-between px-6 py-8 sm:px-10 md:px-14 lg:px-12 xl:px-16">
         <header className="flex items-center justify-between">
           <BrandLogo />
-          <span className="hidden sm:inline-flex items-center rounded-full border border-border bg-surface px-3 py-1 text-[11px] font-medium text-ink-muted tracking-[0.04em]">
-            Phase 1 · Foundation
+          <span className="hidden sm:inline-flex items-center rounded-full border border-border bg-canvas-subtle px-3 py-1 text-[11px] font-medium text-ink-muted tracking-[0.04em]">
+            Student Ecosystem
           </span>
         </header>
 
@@ -53,14 +53,14 @@ export function AuthShell({
           className="pointer-events-none absolute inset-0 h-full w-full opacity-[0.18]"
           preserveAspectRatio="xMidYMid slice"
         >
-          <circle cx="620" cy="180" r="240" stroke="#d4b475" strokeWidth="1" fill="none" />
-          <circle cx="620" cy="180" r="175" stroke="#c2d4cb" strokeWidth="0.75" fill="none" />
-          <circle cx="620" cy="180" r="110" stroke="#d4b475" strokeWidth="0.75" fill="none" />
-          <circle cx="140" cy="680" r="300" stroke="#c2d4cb" strokeWidth="0.8" fill="none" />
-          <circle cx="140" cy="680" r="210" stroke="#6d8c7e" strokeWidth="0.6" fill="none" />
+          <circle cx="620" cy="180" r="240" stroke="#c6a66a" strokeWidth="1" fill="none" />
+          <circle cx="620" cy="180" r="175" stroke="#d8ddcf" strokeWidth="0.75" fill="none" />
+          <circle cx="620" cy="180" r="110" stroke="#c6a66a" strokeWidth="0.75" fill="none" />
+          <circle cx="140" cy="680" r="300" stroke="#d8ddcf" strokeWidth="0.8" fill="none" />
+          <circle cx="140" cy="680" r="210" stroke="#78917d" strokeWidth="0.6" fill="none" />
           <path
             d="M 80 560 Q 340 310 720 140"
-            stroke="#d4b475"
+            stroke="#c6a66a"
             strokeWidth="1.2"
             strokeDasharray="4 6"
             fill="none"
@@ -79,18 +79,18 @@ export function AuthShell({
           <div className="mb-10 flex items-center gap-6">
             <div className="relative h-24 w-24 shrink-0">
               <svg viewBox="0 0 120 120" className="h-full w-full">
-                <circle cx="60" cy="60" r="52" stroke="#c2d4cb" strokeOpacity="0.35" strokeWidth="1" fill="none" />
-                <circle cx="60" cy="60" r="38" stroke="#d4b475" strokeOpacity="0.7" strokeWidth="1.2" fill="none" />
+                <circle cx="60" cy="60" r="52" stroke="#d8ddcf" strokeOpacity="0.35" strokeWidth="1" fill="none" />
+                <circle cx="60" cy="60" r="38" stroke="#c6a66a" strokeOpacity="0.72" strokeWidth="1.2" fill="none" />
                 <path
                   d="M 60 8 A 52 52 0 0 1 112 60"
-                  stroke="#d4b475"
+                  stroke="#c6a66a"
                   strokeWidth="2.5"
                   strokeLinecap="round"
                   fill="none"
                 />
-                <circle cx="60" cy="60" r="14" fill="#2c5e4f" stroke="#d4b475" strokeWidth="1.5" />
-                <circle cx="60" cy="60" r="4" fill="#f5eee0" />
-                <circle cx="112" cy="60" r="4.5" fill="#d4b475" />
+                <circle cx="60" cy="60" r="14" fill="#496653" stroke="#c6a66a" strokeWidth="1.5" />
+                <circle cx="60" cy="60" r="4" fill="#f7f5ed" />
+                <circle cx="112" cy="60" r="4.5" fill="#c6a66a" />
               </svg>
             </div>
             <div className="space-y-1.5">

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { handleApiError, requireAuthenticatedUser } from "@/lib/security/auth";
 import {
+  computeAnalysisInputHash,
   GeminiStructuredError,
   generateStructuredJson,
 } from "@/lib/gemini/structured";
@@ -10,20 +11,28 @@ import type { ResumeContent } from "@/types/phase2";
 
 const uuidSchema = z.string().uuid();
 
+const safeArr = z.preprocess(
+  (v) => (Array.isArray(v) ? v.filter((x) => typeof x === "string" && x.trim().length > 0).map((x) => x.trim()) : []),
+  z.array(z.string())
+);
+
 const resumeAnalysisSchema = z.object({
-  overall_score: z.number().int().min(0).max(100),
-  summary: z.string().trim().min(10).max(1500),
-  clarity_notes: z.string().trim().max(1000),
-  structure_notes: z.string().trim().max(1000),
-  completeness_notes: z.string().trim().max(1000),
-  relevance_notes: z.string().trim().max(1000),
-  strengths: z.array(z.string().trim().min(1).max(300)).max(12),
-  missing_info: z.array(z.string().trim().min(1).max(300)).max(12),
-  recommendations: z.array(z.string().trim().min(1).max(350)).max(15),
+  overall_score: z.coerce.number().int().min(0).max(100),
+  summary: z.string().trim().min(5).max(1200),
+  clarity_notes: z.preprocess((v) => v ?? "", z.string().trim().max(800)),
+  structure_notes: z.preprocess((v) => v ?? "", z.string().trim().max(800)),
+  completeness_notes: z.preprocess((v) => v ?? "", z.string().trim().max(800)),
+  relevance_notes: z.preprocess((v) => v ?? "", z.string().trim().max(800)),
+  formatting_feedback: z.preprocess((v) => v ?? "", z.string().trim().max(800)),
+  content_feedback: z.preprocess((v) => v ?? "", z.string().trim().max(800)),
+  strengths: safeArr,
+  weaknesses: safeArr,
+  missing_info: safeArr,
+  recommendations: safeArr,
 });
 
 export async function POST(
-  _request: Request,
+  request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
   try {
@@ -32,6 +41,8 @@ export async function POST(
       return NextResponse.json({ error: "Invalid resume ID." }, { status: 400 });
     }
     const { user, supabase } = await requireAuthenticatedUser();
+    const { searchParams } = new URL(request.url);
+    const forceRefresh = searchParams.get("refresh") === "1";
 
     const { data: resume, error: fetchError } = await supabase
       .from("resumes")
@@ -49,39 +60,40 @@ export async function POST(
       return NextResponse.json(
         {
           error:
-            "Add more details (education, skills, projects, or summary) to your resume before requesting an AI analysis.",
+            "Add more details (education, skills, projects, or summary) before running resume analysis.",
         },
         { status: 400 }
       );
     }
 
-    const { data: analysis, model } = await generateStructuredJson({
-      systemInstruction: `You are an honest, constructive university career advisor evaluating a student's actual resume.
-Strict rules:
-- Evaluate ONLY the information provided in the resume below.
-- NEVER invent, fabricate, or assume experience, qualifications, metrics, or achievements the student did not list.
-- Evaluate clarity, structure, completeness, and relevance honestly.
-- Provide actionable, specific recommendations the student can apply immediately.
-- Keep tone encouraging, clear, and concise.
+    // Token-saving cache: return existing analysis if resume content hasn't changed
+    const inputHash = computeAnalysisInputHash(["resume_analysis", resume.id, plainText]);
+    if (!forceRefresh) {
+      const { data: cached, error: cacheErr } = await supabase
+        .from("resume_analyses")
+        .select("*")
+        .eq("user_id", user.id)
+        .eq("resume_id", resume.id)
+        .eq("input_hash", inputHash)
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (!cacheErr && cached) {
+        return NextResponse.json({ analysis: cached, verified: true, cached: true });
+      }
+    }
 
-Return strictly JSON matching:
-{
-  "overall_score": 0-100 integer,
-  "summary": "2-3 sentence honest overview",
-  "clarity_notes": "assessment of wording and readability",
-  "structure_notes": "assessment of section ordering and balance",
-  "completeness_notes": "assessment of missing or sparse sections",
-  "relevance_notes": "assessment of alignment to student/graduate hiring",
-  "strengths": ["..."],
-  "missing_info": ["..."],
-  "recommendations": ["..."]
-}`,
-      prompt: `Resume Title: ${resume.title}\n\nActual Resume Content:\n${plainText}`,
+    const { data: analysis, model } = await generateStructuredJson({
+      scope: "general",
+      maxOutputTokens: 1100,
+      temperature: 0.15,
+      systemInstruction: `Evaluate ONLY the student's actual resume text below. Never invent qualifications or fake praise.
+Return concise JSON: {overall_score:0-100, summary, clarity_notes, structure_notes, completeness_notes, relevance_notes, formatting_feedback, content_feedback, strengths:[], weaknesses:[], missing_info:[], recommendations:[]}.`,
+      prompt: `Title: ${resume.title}\n\n${plainText.slice(0, 9000)}`,
       schema: resumeAnalysisSchema,
-      temperature: 0.2,
     });
 
-    const { data: saved, error: saveError } = await supabase
+    let { data: saved, error: saveError } = await supabase
       .from("resume_analyses")
       .insert({
         user_id: user.id,
@@ -92,13 +104,48 @@ Return strictly JSON matching:
         structure_notes: analysis.structure_notes,
         completeness_notes: analysis.completeness_notes,
         relevance_notes: analysis.relevance_notes,
+        formatting_feedback: analysis.formatting_feedback,
+        content_feedback: analysis.content_feedback,
         strengths: analysis.strengths,
+        weaknesses: analysis.weaknesses,
         missing_info: analysis.missing_info,
         recommendations: analysis.recommendations,
+        input_hash: inputHash,
         model_used: model,
       })
       .select("*")
       .single();
+
+    // Graceful fallback if migration 0006 extra columns haven't been run yet
+    if (saveError && (saveError.code === "PGRST204" || saveError.message.toLowerCase().includes("column"))) {
+      const retry = await supabase
+        .from("resume_analyses")
+        .insert({
+          user_id: user.id,
+          resume_id: resume.id,
+          overall_score: analysis.overall_score,
+          summary: analysis.summary,
+          clarity_notes: analysis.clarity_notes,
+          structure_notes: analysis.structure_notes,
+          completeness_notes: analysis.completeness_notes,
+          relevance_notes: analysis.relevance_notes,
+          strengths: analysis.strengths,
+          missing_info: analysis.missing_info,
+          recommendations: analysis.recommendations,
+          model_used: model,
+        })
+        .select("*")
+        .single();
+      saved = retry.data
+        ? {
+            ...retry.data,
+            weaknesses: analysis.weaknesses,
+            formatting_feedback: analysis.formatting_feedback,
+            content_feedback: analysis.content_feedback,
+          }
+        : null;
+      saveError = retry.error;
+    }
 
     if (saveError || !saved) {
       return NextResponse.json(
@@ -107,7 +154,7 @@ Return strictly JSON matching:
       );
     }
 
-    return NextResponse.json({ analysis: saved, verified: true });
+    return NextResponse.json({ analysis: saved, verified: true, cached: false });
   } catch (error) {
     if (error instanceof GeminiStructuredError) {
       return NextResponse.json({ error: error.userMessage }, { status: error.status });

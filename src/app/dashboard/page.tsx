@@ -313,7 +313,7 @@ export default async function DashboardPage() {
         {/* Quick navigation strip — Phase 2 workspaces */}
         <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <Link href="/modules/resume-career" className="group">
-            <Card className="h-full hover:border-emerald-border transition-colors">
+            <Card className="card-interactive h-full">
               <CardContent className="p-5 flex items-center justify-between gap-3">
                 <div className="space-y-1">
                   <p className="text-sm font-semibold text-ink">Resume &amp; Career</p>
@@ -326,7 +326,7 @@ export default async function DashboardPage() {
             </Card>
           </Link>
           <Link href="/modules/learning" className="group">
-            <Card className="h-full hover:border-emerald-border transition-colors">
+            <Card className="card-interactive h-full">
               <CardContent className="p-5 flex items-center justify-between gap-3">
                 <div className="space-y-1">
                   <p className="text-sm font-semibold text-ink">Learning Hub</p>
@@ -339,7 +339,7 @@ export default async function DashboardPage() {
             </Card>
           </Link>
           <Link href="/modules/projects" className="group">
-            <Card className="h-full hover:border-emerald-border transition-colors">
+            <Card className="card-interactive h-full">
               <CardContent className="p-5 flex items-center justify-between gap-3">
                 <div className="space-y-1">
                   <p className="text-sm font-semibold text-ink">Projects &amp; Portfolio</p>
@@ -352,7 +352,7 @@ export default async function DashboardPage() {
             </Card>
           </Link>
           <Link href="/modules/productivity" className="group">
-            <Card className="h-full hover:border-emerald-border transition-colors">
+            <Card className="card-interactive h-full">
               <CardContent className="p-5 flex items-center justify-between gap-3">
                 <div className="space-y-1">
                   <p className="text-sm font-semibold text-ink">Productivity</p>

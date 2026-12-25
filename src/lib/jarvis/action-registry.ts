@@ -172,9 +172,33 @@ export const JARVIS_ACTION_REGISTRY: Record<JarvisActionName, RegisteredJarvisAc
   ),
   navigate_resume: makeNavAction(
     "navigate_resume",
-    "Navigate to the Resume & Career workspace (builder, AI analyzer, JD matcher, skill gaps).",
+    "Navigate to the Resume & Career workspace.",
     "/modules/resume-career",
-    "Opening your Resume and Career workspace."
+    "Opening your resume now."
+  ),
+  open_resume_upload: makeNavAction(
+    "open_resume_upload",
+    "Open the actual PDF/DOCX resume upload interface directly.",
+    "/modules/resume-career?action=upload",
+    "Opening the resume upload interface now."
+  ),
+  open_resume_create: makeNavAction(
+    "open_resume_create",
+    "Open the guided New Resume creation interface directly.",
+    "/modules/resume-career?action=create",
+    "Opening the new resume builder now."
+  ),
+  open_resume_analyzer: makeNavAction(
+    "open_resume_analyzer",
+    "Open the AI Resume Analyzer tab directly.",
+    "/modules/resume-career?tab=analyzer",
+    "Opening your AI Resume Analyzer now."
+  ),
+  open_skill_gaps: makeNavAction(
+    "open_skill_gaps",
+    "Open the Skill Gap Analysis tab directly.",
+    "/modules/resume-career?tab=gaps",
+    "Opening Skill Gap Analysis now."
   ),
   navigate_learning: makeNavAction(
     "navigate_learning",

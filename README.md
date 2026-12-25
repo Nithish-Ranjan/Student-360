@@ -44,6 +44,8 @@ Intelligent, voice-first student development ecosystem built with **Next.js App 
    2. `supabase/migrations/0002_storage_avatars.sql`
    3. `supabase/migrations/0003_phase2_growth_ecosystem.sql`
    4. `supabase/migrations/0004_phase2_storage_projects.sql`
+   5. `supabase/migrations/0005_phase2_refinement_resumes.sql` (private PDF/DOCX resume document storage)
+   6. `supabase/migrations/0006_phase2_refinement_complete.sql` (resume hash dedup, enhanced analyzer columns + `input_hash` caching, portfolio section ordering & resume sync RPC)
 3. Add `http://localhost:3000/auth/callback` (and your production Vercel URL) under **Supabase Auth → URL Configuration → Redirect URLs**.
 4. *(Optional, for GitHub OAuth)* Create a GitHub OAuth App with callback URL `http://localhost:3000/api/github/callback` and set `SUPABASE_SERVICE_ROLE_KEY`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, and `GITHUB_TOKEN_ENCRYPTION_KEY` in `.env.local`.
 5. Run:

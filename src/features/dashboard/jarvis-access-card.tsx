@@ -7,8 +7,14 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription, Badge } from
 import { Button } from "@/components/ui/button";
 
 export function JarvisAccessCard() {
-  const { state, isMicActive, supportsSpeechRecognition, statusNote, activate } =
-    useJarvis();
+  const {
+    state,
+    isMicActive,
+    isWakeEngineActive,
+    supportsSpeechRecognition,
+    statusNote,
+    activate,
+  } = useJarvis();
 
   return (
     <Card className="bg-emerald-deep text-surface-elevated border-emerald-deep overflow-hidden relative">
@@ -62,9 +68,11 @@ export function JarvisAccessCard() {
               ? "Speak to JARVIS"
               : "Voice unavailable"}
           </Button>
-          <span className="inline-flex items-center gap-1.5 text-[11.5px] text-emerald-border/80">
+          <span className="inline-flex items-center gap-1.5 text-[11.5px] text-emerald-border/85">
             <ShieldCheck className="h-3.5 w-3.5 text-gold-border" />
-            Tap-to-speak mode (honest browser fallback)
+            {isWakeEngineActive
+              ? 'Wake phrase active ("Hey JARVIS") · tab only'
+              : "Tap-to-speak fallback (works while tab is open)"}
           </span>
         </div>
       </CardContent>

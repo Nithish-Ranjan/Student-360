@@ -14,6 +14,7 @@ import {
   selectJarvisMaleVoice,
   type SelectedVoiceInfo,
 } from "@/lib/jarvis/voice";
+import { detectWakeWord } from "@/lib/jarvis/wake-word";
 import { JarvisOrb } from "@/components/jarvis/jarvis-orb";
 
 interface SpeechRecognitionAlternativeLike {
@@ -75,7 +76,7 @@ function writeStoredVoiceURI(uri: string) {
   try {
     window.localStorage.setItem(JARVIS_VOICE_STORAGE_KEY, uri);
   } catch {
-    // Ignore storage quota/privacy mode restrictions
+    // Ignore storage restrictions
   }
 }
 
@@ -84,8 +85,9 @@ interface JarvisContextValue {
   mode: JarvisMode;
   statusNote: string;
   isMicActive: boolean;
+  isWakeEngineActive: boolean;
   supportsSpeechRecognition: boolean;
-  wakeWordMode: "browser_speech" | "tap_to_speak";
+  wakeWordMode: "browser_speech_wake" | "tap_to_speak";
   pendingAction: JarvisPendingAction | null;
   selectedVoice: {
     name: string | null;
@@ -128,6 +130,7 @@ export function JarvisProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = React.useState<JarvisState>("INITIALIZING");
   const [statusNote, setStatusNote] = React.useState<string>("Preparing voice interface");
   const [isMicActive, setIsMicActive] = React.useState(false);
+  const [isWakeEngineActive, setIsWakeEngineActive] = React.useState(false);
   const [supportsSpeechRecognition, setSupportsSpeechRecognition] = React.useState(false);
   const [pendingAction, setPendingAction] = React.useState<JarvisPendingAction | null>(null);
   const [selectedVoiceInfo, setSelectedVoiceInfo] = React.useState<
@@ -142,8 +145,11 @@ export function JarvisProvider({ children }: { children: React.ReactNode }) {
   });
 
   const recognitionRef = React.useRef<SpeechRecognitionLike | null>(null);
-  const activeSessionRef = React.useRef(false);
+  const listeningPhaseRef = React.useRef<"idle" | "wake" | "command">("idle");
   const activeUtteranceRef = React.useRef<SpeechSynthesisUtterance | null>(null);
+  const isSpeakingRef = React.useRef(false);
+  const wakeRestartTimerRef = React.useRef<number | null>(null);
+  const wakeRetryCountRef = React.useRef(0);
   const selectedVoiceRef = React.useRef<SelectedVoiceInfo<SpeechSynthesisVoice>>({
     voice: null,
     voiceURI: null,
@@ -159,6 +165,8 @@ export function JarvisProvider({ children }: { children: React.ReactNode }) {
   const pathnameRef = React.useRef<string>(pathname);
   const disabledRef = React.useRef(false);
   const micPermissionGrantedRef = React.useRef(false);
+  const startWakeListeningRef = React.useRef<() => void>(() => {});
+  const startCommandListeningRef = React.useRef<() => void>(() => {});
 
   React.useEffect(() => {
     stateRef.current = state;
@@ -173,73 +181,15 @@ export function JarvisProvider({ children }: { children: React.ReactNode }) {
     pathnameRef.current = pathname;
   }, [mode, pathname]);
 
-  const resolveAndLockVoice = React.useCallback((): SelectedVoiceInfo<SpeechSynthesisVoice> => {
-    if (typeof window === "undefined" || !("speechSynthesis" in window)) {
-      return selectedVoiceRef.current;
+  const clearWakeRestartTimer = React.useCallback(() => {
+    if (wakeRestartTimerRef.current !== null) {
+      window.clearTimeout(wakeRestartTimerRef.current);
+      wakeRestartTimerRef.current = null;
     }
-
-    const voices = window.speechSynthesis.getVoices();
-    if (voices.length === 0) {
-      return selectedVoiceRef.current;
-    }
-
-    // Once a confirmed male voice is locked for this session, reuse it consistently
-    // so voices never switch randomly between responses.
-    const current = selectedVoiceRef.current;
-    if (current.isConfirmedMale && current.voiceURI) {
-      const stillAvailable = voices.find((v) => v.voiceURI === current.voiceURI);
-      if (stillAvailable) {
-        return { ...current, voice: stillAvailable };
-      }
-    }
-
-    const preferredURI = current.voiceURI ?? readStoredVoiceURI();
-    const chosen = selectJarvisMaleVoice(voices, preferredURI);
-    selectedVoiceRef.current = chosen;
-    setSelectedVoiceInfo(chosen);
-
-    if (chosen.isConfirmedMale && chosen.voiceURI) {
-      writeStoredVoiceURI(chosen.voiceURI);
-    }
-
-    return chosen;
   }, []);
 
-  const waitForVoices = React.useCallback(
-    (timeoutMs = 700): Promise<SelectedVoiceInfo<SpeechSynthesisVoice>> => {
-      return new Promise((resolve) => {
-        if (typeof window === "undefined" || !("speechSynthesis" in window)) {
-          resolve(selectedVoiceRef.current);
-          return;
-        }
-
-        const existing = window.speechSynthesis.getVoices();
-        if (existing.length > 0) {
-          resolve(resolveAndLockVoice());
-          return;
-        }
-
-        let settled = false;
-        const done = () => {
-          if (settled) return;
-          settled = true;
-          window.speechSynthesis.removeEventListener("voiceschanged", onChange);
-          resolve(resolveAndLockVoice());
-        };
-        const onChange = () => {
-          if (window.speechSynthesis.getVoices().length > 0) {
-            done();
-          }
-        };
-
-        window.speechSynthesis.addEventListener("voiceschanged", onChange);
-        window.setTimeout(done, timeoutMs);
-      });
-    },
-    [resolveAndLockVoice]
-  );
-
   const stopRecognition = React.useCallback(() => {
+    clearWakeRestartTimer();
     const rec = recognitionRef.current;
     if (rec) {
       rec.onstart = null;
@@ -253,15 +203,103 @@ export function JarvisProvider({ children }: { children: React.ReactNode }) {
       }
       recognitionRef.current = null;
     }
-    activeSessionRef.current = false;
+    listeningPhaseRef.current = "idle";
     setIsMicActive(false);
+    setIsWakeEngineActive(false);
+  }, [clearWakeRestartTimer]);
+
+  const resolveAndLockVoice = React.useCallback((): SelectedVoiceInfo<SpeechSynthesisVoice> => {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+      return selectedVoiceRef.current;
+    }
+    const voices = window.speechSynthesis.getVoices();
+    if (voices.length === 0) return selectedVoiceRef.current;
+
+    const current = selectedVoiceRef.current;
+    if (current.isConfirmedMale && current.voiceURI) {
+      const stillAvailable = voices.find((v) => v.voiceURI === current.voiceURI);
+      if (stillAvailable) return { ...current, voice: stillAvailable };
+    }
+
+    const preferredURI = current.voiceURI ?? readStoredVoiceURI();
+    const chosen = selectJarvisMaleVoice(voices, preferredURI);
+    selectedVoiceRef.current = chosen;
+    setSelectedVoiceInfo(chosen);
+    if (chosen.isConfirmedMale && chosen.voiceURI) {
+      writeStoredVoiceURI(chosen.voiceURI);
+    }
+    return chosen;
   }, []);
 
+  const waitForVoices = React.useCallback(
+    (timeoutMs = 700): Promise<SelectedVoiceInfo<SpeechSynthesisVoice>> => {
+      return new Promise((resolve) => {
+        if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+          resolve(selectedVoiceRef.current);
+          return;
+        }
+        if (window.speechSynthesis.getVoices().length > 0) {
+          resolve(resolveAndLockVoice());
+          return;
+        }
+        let settled = false;
+        const done = () => {
+          if (settled) return;
+          settled = true;
+          window.speechSynthesis.removeEventListener("voiceschanged", onChange);
+          resolve(resolveAndLockVoice());
+        };
+        const onChange = () => {
+          if (window.speechSynthesis.getVoices().length > 0) done();
+        };
+        window.speechSynthesis.addEventListener("voiceschanged", onChange);
+        window.setTimeout(done, timeoutMs);
+      });
+    },
+    [resolveAndLockVoice]
+  );
+
+  const scheduleWakeResume = React.useCallback(
+    (delayMs = 350) => {
+      clearWakeRestartTimer();
+      if (
+        disabledRef.current ||
+        isSpeakingRef.current ||
+        !micPermissionGrantedRef.current ||
+        modeRef.current !== "authenticated" ||
+        (typeof document !== "undefined" && document.hidden)
+      ) {
+        return;
+      }
+      wakeRestartTimerRef.current = window.setTimeout(() => {
+        wakeRestartTimerRef.current = null;
+        startWakeListeningRef.current();
+      }, delayMs);
+    },
+    [clearWakeRestartTimer]
+  );
+
+  /**
+   * Speaks text via the locked male voice while strictly suppressing wake-word
+   * recognition so JARVIS never hears or triggers on its own voice.
+   */
   const speak = React.useCallback(
-    async (text: string, nextState: JarvisState = "STANDBY") => {
+    async (
+      text: string,
+      afterMode: "standby" | "command" | "permission" | "error" | "confirmation" | "followup" = "standby"
+    ) => {
+      // Stop microphone before speaking to prevent echo/self-triggering
+      stopRecognition();
+      isSpeakingRef.current = true;
+
       if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+        isSpeakingRef.current = false;
         setStatusNote(text);
-        setState(nextState);
+        if (afterMode === "standby") {
+          setState("DISABLED");
+        } else if (afterMode === "command") {
+          startCommandListeningRef.current();
+        }
         return;
       }
 
@@ -274,22 +312,13 @@ export function JarvisProvider({ children }: { children: React.ReactNode }) {
       await new Promise<void>((resolve) => {
         try {
           const needsSettle = synth.speaking || synth.pending;
-          if (needsSettle) {
-            synth.cancel();
-          }
+          if (needsSettle) synth.cancel();
 
-          const startSpeaking = () => {
+          const run = () => {
             const utterance = new SpeechSynthesisUtterance(text);
             activeUtteranceRef.current = utterance;
-
-            if (chosenVoice.voice) {
-              utterance.voice = chosenVoice.voice;
-              utterance.lang = chosenVoice.voice.lang || "en-GB";
-            } else {
-              utterance.lang = "en-GB";
-            }
-
-            // Natural calm speaking cadence without pitch-shifting a voice to fake gender.
+            utterance.voice = chosenVoice.voice ?? null;
+            utterance.lang = chosenVoice.voice?.lang || "en-GB";
             utterance.rate = 0.96;
             utterance.pitch = 1.0;
 
@@ -303,33 +332,47 @@ export function JarvisProvider({ children }: { children: React.ReactNode }) {
               if (activeUtteranceRef.current === utterance) {
                 activeUtteranceRef.current = null;
               }
-              if (!disabledRef.current) {
-                setState(nextState);
-              }
+              isSpeakingRef.current = false;
               resolve();
             };
 
             utterance.onend = finish;
             utterance.onerror = finish;
             synth.speak(utterance);
-
-            // Safety timeout in case a browser never fires onend
             window.setTimeout(finish, Math.max(4500, text.length * 95));
           };
 
-          if (needsSettle) {
-            window.setTimeout(startSpeaking, 60);
-          } else {
-            startSpeaking();
-          }
+          if (needsSettle) window.setTimeout(run, 60);
+          else run();
         } catch {
+          isSpeakingRef.current = false;
           setStatusNote(text);
-          setState(nextState);
           resolve();
         }
       });
+
+      if (disabledRef.current) return;
+
+      if (afterMode === "command") {
+        window.setTimeout(() => startCommandListeningRef.current(), 220);
+      } else if (afterMode === "confirmation") {
+        setState("WAITING_FOR_CONFIRMATION");
+        scheduleWakeResume(400);
+      } else if (afterMode === "followup") {
+        setState("COLLECTING_INFORMATION");
+        window.setTimeout(() => startCommandListeningRef.current(), 280);
+      } else if (afterMode === "permission") {
+        setState("PERMISSION_REQUIRED");
+      } else if (afterMode === "error") {
+        setState("ERROR");
+        scheduleWakeResume(1500);
+      } else {
+        // Only enter STANDBY once wake-word engine actually starts!
+        setStatusNote("Resuming wake-word standby");
+        scheduleWakeResume(300);
+      }
     },
-    [waitForVoices]
+    [scheduleWakeResume, stopRecognition, waitForVoices]
   );
 
   const executeRegisteredAction = React.useCallback(
@@ -363,17 +406,12 @@ export function JarvisProvider({ children }: { children: React.ReactNode }) {
         };
 
         if (res.status === 401) {
-          await speak(
-            "Your session appears to have expired. Please sign in again.",
-            "STANDBY"
-          );
+          await speak("Your session appears to have expired. Please sign in again.", "standby");
           return;
         }
 
         if (!payload.result) {
-          const message =
-            payload.error ?? "I could not verify that action. Please try again.";
-          await speak(message, "STANDBY");
+          await speak(payload.error ?? "I could not verify that action.", "standby");
           return;
         }
 
@@ -394,12 +432,11 @@ export function JarvisProvider({ children }: { children: React.ReactNode }) {
           router.refresh();
         }
 
-        await speak(result.spokenSummary, "STANDBY");
+        await speak(result.spokenSummary, "standby");
       } catch {
-        setState("ERROR");
         await speak(
-          "I encountered a network error before I could verify that action. Nothing has been assumed saved.",
-          "STANDBY"
+          "A network error prevented verification. Nothing has been assumed saved.",
+          "error"
         );
       }
     },
@@ -410,12 +447,10 @@ export function JarvisProvider({ children }: { children: React.ReactNode }) {
     async (utterance: string) => {
       const cleaned = utterance.trim();
       if (!cleaned) {
-        setState("STANDBY");
-        setStatusNote("Ready when you are");
+        scheduleWakeResume(250);
         return;
       }
 
-      // Direct voice confirmation/cancellation when a mutating action is awaiting approval
       const currentPending = pendingActionRef.current;
       if (currentPending) {
         if (AFFIRMATIVE_PATTERN.test(cleaned)) {
@@ -431,7 +466,7 @@ export function JarvisProvider({ children }: { children: React.ReactNode }) {
         if (NEGATIVE_PATTERN.test(cleaned)) {
           setPendingAction(null);
           followUpContextRef.current = undefined;
-          await speak("Understood. Action cancelled.", "STANDBY");
+          await speak("Understood. Action cancelled.", "standby");
           return;
         }
       }
@@ -458,19 +493,15 @@ export function JarvisProvider({ children }: { children: React.ReactNode }) {
         };
 
         if (res.status === 401) {
-          setState("ERROR");
-          await speak(
-            "Your session appears to have expired. Please sign in again.",
-            "STANDBY"
-          );
+          await speak("Your session has expired. Please sign in again.", "standby");
           return;
         }
 
         if (!res.ok || !payload.decision) {
-          setState("ERROR");
-          const msg =
-            payload.error ?? "Unable to process that request right now. Please try again.";
-          await speak(msg, "STANDBY");
+          await speak(
+            payload.error ?? "Unable to process that request right now.",
+            "error"
+          );
           return;
         }
 
@@ -493,8 +524,7 @@ export function JarvisProvider({ children }: { children: React.ReactNode }) {
           followUpContextRef.current = `${prev}Student said: "${cleaned}" | JARVIS asked: "${question}"`.slice(
             -550
           );
-          await speak(decision.spokenResponse, "COLLECTING_INFORMATION");
-          setStatusNote("Tap JARVIS to answer");
+          await speak(decision.spokenResponse, "followup");
           return;
         }
 
@@ -518,7 +548,7 @@ export function JarvisProvider({ children }: { children: React.ReactNode }) {
               summary: prompt,
               requestId,
             });
-            await speak(prompt, "WAITING_FOR_CONFIRMATION");
+            await speak(prompt, "confirmation");
             return;
           }
 
@@ -531,28 +561,26 @@ export function JarvisProvider({ children }: { children: React.ReactNode }) {
           return;
         }
 
-        await speak(decision.spokenResponse, "STANDBY");
+        await speak(decision.spokenResponse, "standby");
       } catch {
-        setState("ERROR");
         await speak(
-          "I could not reach the server. Please check your internet connection and try again.",
-          "STANDBY"
+          "I could not reach the server. Please check your connection and try again.",
+          "error"
         );
       }
     },
-    [executeRegisteredAction, speak]
+    [executeRegisteredAction, scheduleWakeResume, speak]
   );
 
   const startCommandListening = React.useCallback(() => {
     const Ctor = getSpeechRecognitionCtor();
     if (!Ctor) {
       setState("DISABLED");
-      setStatusNote("Voice input is unavailable in this browser");
+      setIsWakeEngineActive(false);
+      setStatusNote("Browser voice API unavailable");
       return;
     }
-
-    // Strictly prevent duplicate microphone listeners
-    if (activeSessionRef.current) return;
+    if (isSpeakingRef.current || listeningPhaseRef.current === "command") return;
     stopRecognition();
 
     const recognition = new Ctor();
@@ -561,27 +589,28 @@ export function JarvisProvider({ children }: { children: React.ReactNode }) {
     recognition.interimResults = false;
     recognition.maxAlternatives = 1;
 
-    let handledResult = false;
-    activeSessionRef.current = true;
+    let handled = false;
+    listeningPhaseRef.current = "command";
     recognitionRef.current = recognition;
 
     recognition.onstart = () => {
       setIsMicActive(true);
+      setIsWakeEngineActive(false);
       setState("COMMAND_LISTENING");
-      setStatusNote("Listening now");
+      setStatusNote("Listening for your command");
     };
 
     recognition.onresult = (event) => {
-      handledResult = true;
+      handled = true;
       let transcript = "";
       for (let i = event.resultIndex; i < event.results.length; i += 1) {
-        const result = event.results[i];
-        if (result?.isFinal) {
-          transcript += result[0]?.transcript ?? "";
+        if (event.results[i]?.isFinal) {
+          transcript += event.results[i]?.[0]?.transcript ?? "";
         }
       }
       stopRecognition();
-      const cleaned = transcript.replace(/^\s*hey[\s,]+jarvis[\s,]*/i, "").trim();
+      const wakeCheck = detectWakeWord(transcript);
+      const cleaned = wakeCheck.detected ? wakeCheck.trailingCommand : transcript.trim();
       void processUtterance(cleaned);
     };
 
@@ -590,55 +619,26 @@ export function JarvisProvider({ children }: { children: React.ReactNode }) {
       if (event.error === "not-allowed" || event.error === "service-not-allowed") {
         micPermissionGrantedRef.current = false;
         setState("PERMISSION_REQUIRED");
-        setStatusNote("Microphone permission denied");
-        void speak(
-          "Microphone access is blocked. Please allow microphone permission in your browser settings.",
-          "PERMISSION_REQUIRED"
-        );
+        setStatusNote("Microphone permission required");
         return;
       }
-      if (event.error === "audio-capture") {
-        setState("ERROR");
-        setStatusNote("No microphone found");
-        void speak("I could not detect a microphone on this device.", "ERROR");
+      if (event.error === "no-speech" || event.error === "aborted") {
+        scheduleWakeResume(300);
         return;
       }
-      if (event.error === "network") {
-        setState("ERROR");
-        setStatusNote("Speech recognition network issue");
-        void speak(
-          "Speech recognition encountered a network error. Please check your connection.",
-          "STANDBY"
-        );
-        return;
-      }
-      if (event.error === "no-speech") {
-        setState("STANDBY");
-        setStatusNote("No speech detected");
-        return;
-      }
-      if (event.error === "aborted") {
-        setState("STANDBY");
-        setStatusNote("Ready when you are");
-        return;
-      }
-      setState("ERROR");
-      setStatusNote("Microphone interrupted");
-      window.setTimeout(() => {
-        if (!disabledRef.current) {
-          setState("STANDBY");
-          setStatusNote("Ready when you are");
-        }
-      }, 1800);
+      setState("RECOVERING");
+      setStatusNote("Recovering microphone");
+      scheduleWakeResume(900);
     };
 
     recognition.onend = () => {
-      activeSessionRef.current = false;
-      recognitionRef.current = null;
-      setIsMicActive(false);
-      if (!handledResult && stateRef.current === "COMMAND_LISTENING") {
-        setState("STANDBY");
-        setStatusNote("Ready when you are");
+      if (recognitionRef.current === recognition) {
+        recognitionRef.current = null;
+        listeningPhaseRef.current = "idle";
+        setIsMicActive(false);
+      }
+      if (!handled && !isSpeakingRef.current && stateRef.current === "COMMAND_LISTENING") {
+        scheduleWakeResume(300);
       }
     };
 
@@ -648,38 +648,147 @@ export function JarvisProvider({ children }: { children: React.ReactNode }) {
       stopRecognition();
       setState("RECOVERING");
       setStatusNote("Resetting microphone");
-      window.setTimeout(() => {
-        if (!disabledRef.current) {
-          setState("STANDBY");
-          setStatusNote("Ready when you are");
-        }
-      }, 1000);
+      scheduleWakeResume(1000);
     }
-  }, [processUtterance, speak, stopRecognition]);
+  }, [processUtterance, scheduleWakeResume, stopRecognition]);
+
+  const startWakeListening = React.useCallback(() => {
+    const Ctor = getSpeechRecognitionCtor();
+    if (!Ctor) {
+      setState("DISABLED");
+      setIsWakeEngineActive(false);
+      setStatusNote("Voice API unavailable in this browser");
+      return;
+    }
+    if (
+      disabledRef.current ||
+      isSpeakingRef.current ||
+      !micPermissionGrantedRef.current ||
+      modeRef.current !== "authenticated" ||
+      (typeof document !== "undefined" && document.hidden)
+    ) {
+      setIsWakeEngineActive(false);
+      if (disabledRef.current) {
+        setState("DISABLED");
+        setStatusNote("Voice paused");
+      }
+      return;
+    }
+    // Strictly prevent duplicate listeners
+    if (listeningPhaseRef.current !== "idle") return;
+
+    const recognition = new Ctor();
+    recognition.lang = "en-GB";
+    recognition.continuous = true;
+    recognition.interimResults = true;
+    recognition.maxAlternatives = 1;
+
+    listeningPhaseRef.current = "wake";
+    recognitionRef.current = recognition;
+
+    recognition.onstart = () => {
+      wakeRetryCountRef.current = 0;
+      setIsWakeEngineActive(true);
+      setIsMicActive(false);
+      if (stateRef.current !== "WAITING_FOR_CONFIRMATION") {
+        setState("STANDBY");
+        setStatusNote('Say "Hey JARVIS"');
+      }
+    };
+
+    recognition.onresult = (event) => {
+      if (isSpeakingRef.current) return;
+      for (let i = event.resultIndex; i < event.results.length; i += 1) {
+        const res = event.results[i];
+        const text = res?.[0]?.transcript ?? "";
+        const match = detectWakeWord(text);
+        if (match.detected) {
+          stopRecognition();
+          setState("WAKE_WORD_DETECTED");
+          setStatusNote("Wake phrase detected");
+          if (match.trailingCommand.length >= 2 && res?.isFinal) {
+            void processUtterance(match.trailingCommand);
+          } else {
+            void speak("Yes? I am listening.", "command");
+          }
+          return;
+        }
+      }
+    };
+
+    recognition.onerror = (event) => {
+      stopRecognition();
+      if (event.error === "not-allowed" || event.error === "service-not-allowed") {
+        micPermissionGrantedRef.current = false;
+        setState("PERMISSION_REQUIRED");
+        setStatusNote("Microphone permission denied");
+        return;
+      }
+      if (event.error === "audio-capture") {
+        setState("ERROR");
+        setStatusNote("No microphone detected");
+        return;
+      }
+      if (event.error === "no-speech" || event.error === "aborted") {
+        scheduleWakeResume(400);
+        return;
+      }
+      // Exponential backoff on transient network/recognition failures
+      wakeRetryCountRef.current += 1;
+      const delay = Math.min(8000, 800 * Math.pow(1.6, wakeRetryCountRef.current));
+      setState("RECOVERING");
+      setStatusNote("Restarting wake listener");
+      scheduleWakeResume(delay);
+    };
+
+    recognition.onend = () => {
+      if (recognitionRef.current === recognition) {
+        recognitionRef.current = null;
+        listeningPhaseRef.current = "idle";
+        setIsWakeEngineActive(false);
+      }
+      if (!disabledRef.current && !isSpeakingRef.current && modeRef.current === "authenticated") {
+        scheduleWakeResume(350);
+      }
+    };
+
+    try {
+      recognition.start();
+    } catch {
+      stopRecognition();
+      wakeRetryCountRef.current += 1;
+      setState("RECOVERING");
+      setStatusNote("Waiting for microphone");
+      scheduleWakeResume(Math.min(6000, 1000 * wakeRetryCountRef.current));
+    }
+  }, [processUtterance, scheduleWakeResume, speak, stopRecognition]);
+
+  React.useEffect(() => {
+    startWakeListeningRef.current = startWakeListening;
+    startCommandListeningRef.current = startCommandListening;
+  }, [startWakeListening, startCommandListening]);
 
   const activate = React.useCallback(async () => {
     disabledRef.current = false;
 
-    if (isMicActive) {
+    if (listeningPhaseRef.current === "command") {
       stopRecognition();
-      setState("STANDBY");
-      setStatusNote("Ready when you are");
+      scheduleWakeResume(250);
       return;
     }
 
-    // Stop any ongoing speech cleanly before listening so TTS doesn't bleed into the mic
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
       window.speechSynthesis.cancel();
       activeUtteranceRef.current = null;
+      isSpeakingRef.current = false;
     }
 
     if (!supportsSpeechRecognition) {
       setState("DISABLED");
-      setStatusNote("Use Chrome or Edge for browser voice input");
+      setStatusNote("Use Chrome or Edge for voice input");
       return;
     }
 
-    // Skip redundant getUserMedia probe once permission is already granted
     if (
       !micPermissionGrantedRef.current &&
       typeof navigator !== "undefined" &&
@@ -690,36 +799,24 @@ export function JarvisProvider({ children }: { children: React.ReactNode }) {
         stream.getTracks().forEach((track) => track.stop());
         micPermissionGrantedRef.current = true;
       } catch (err) {
-        const errorName = err instanceof Error ? err.name : "";
-        if (errorName === "NotFoundError" || errorName === "DevicesNotFoundError") {
+        const name = err instanceof Error ? err.name : "";
+        setIsWakeEngineActive(false);
+        if (name === "NotFoundError" || name === "DevicesNotFoundError") {
           setState("ERROR");
           setStatusNote("No microphone found");
-          void speak("No microphone was detected on this device.", "ERROR");
-          return;
-        }
-        if (errorName === "NotReadableError" || errorName === "TrackStartError") {
-          setState("ERROR");
-          setStatusNote("Microphone is in use");
-          void speak(
-            "Your microphone appears to be in use by another application.",
-            "ERROR"
-          );
           return;
         }
         setState("PERMISSION_REQUIRED");
         setStatusNote("Microphone permission denied");
-        void speak(
-          "Microphone permission is required for voice commands. Please enable it in your browser settings.",
-          "PERMISSION_REQUIRED"
-        );
         return;
       }
     }
 
+    stopRecognition();
     setState("WAKE_WORD_DETECTED");
     setStatusNote("Activating");
     startCommandListening();
-  }, [isMicActive, speak, startCommandListening, stopRecognition, supportsSpeechRecognition]);
+  }, [scheduleWakeResume, startCommandListening, stopRecognition, supportsSpeechRecognition]);
 
   const confirmPending = React.useCallback(async () => {
     const actionToRun = pendingActionRef.current;
@@ -736,7 +833,7 @@ export function JarvisProvider({ children }: { children: React.ReactNode }) {
   const cancelPending = React.useCallback(() => {
     setPendingAction(null);
     followUpContextRef.current = undefined;
-    void speak("Understood. Action cancelled.", "STANDBY");
+    void speak("Understood. Action cancelled.", "standby");
   }, [speak]);
 
   const disable = React.useCallback(() => {
@@ -745,6 +842,7 @@ export function JarvisProvider({ children }: { children: React.ReactNode }) {
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
       window.speechSynthesis.cancel();
       activeUtteranceRef.current = null;
+      isSpeakingRef.current = false;
     }
     setPendingAction(null);
     followUpContextRef.current = undefined;
@@ -752,18 +850,15 @@ export function JarvisProvider({ children }: { children: React.ReactNode }) {
     setStatusNote("Voice paused");
   }, [stopRecognition]);
 
-  // One-time initialization across the app lifetime
+  // One-time initialization + visibility & permission lifecycle
   React.useEffect(() => {
     const supported = Boolean(getSpeechRecognitionCtor());
     setSupportsSpeechRecognition(supported);
 
-    const handleVoicesChanged = () => {
-      resolveAndLockVoice();
-    };
-
+    const onVoicesChanged = () => resolveAndLockVoice();
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
       resolveAndLockVoice();
-      window.speechSynthesis.addEventListener("voiceschanged", handleVoicesChanged);
+      window.speechSynthesis.addEventListener("voiceschanged", onVoicesChanged);
     }
 
     if (!supported) {
@@ -771,50 +866,88 @@ export function JarvisProvider({ children }: { children: React.ReactNode }) {
       setStatusNote("Browser voice API unavailable");
       return () => {
         if (typeof window !== "undefined" && "speechSynthesis" in window) {
-          window.speechSynthesis.removeEventListener("voiceschanged", handleVoicesChanged);
+          window.speechSynthesis.removeEventListener("voiceschanged", onVoicesChanged);
         }
         stopRecognition();
       };
     }
 
+    const onVisibility = () => {
+      if (document.hidden) {
+        stopRecognition();
+        if (!disabledRef.current) {
+          setState("DISABLED");
+          setStatusNote("Paused while tab is hidden");
+        }
+      } else if (!disabledRef.current && micPermissionGrantedRef.current && modeRef.current === "authenticated") {
+        scheduleWakeResume(300);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+
+    let permStatus: PermissionStatus | null = null;
     if (navigator.permissions?.query) {
       navigator.permissions
         .query({ name: "microphone" as PermissionName })
         .then((perm) => {
-          if (perm.state === "granted") {
-            micPermissionGrantedRef.current = true;
-            setState("STANDBY");
-            setStatusNote("Tap to speak");
-          } else {
-            micPermissionGrantedRef.current = false;
-            setState("PERMISSION_REQUIRED");
-            setStatusNote("Tap to enable microphone");
-          }
+          permStatus = perm;
+          const apply = () => {
+            if (perm.state === "granted") {
+              micPermissionGrantedRef.current = true;
+              if (modeRef.current === "authenticated" && !disabledRef.current) {
+                scheduleWakeResume(200);
+              } else {
+                setState("STANDBY");
+                setStatusNote("Tap to speak");
+              }
+            } else {
+              micPermissionGrantedRef.current = false;
+              stopRecognition();
+              setState("PERMISSION_REQUIRED");
+              setStatusNote("Tap to enable microphone");
+            }
+          };
+          apply();
+          perm.onchange = apply;
         })
         .catch(() => {
-          setState("STANDBY");
-          setStatusNote("Tap to speak");
+          setState("PERMISSION_REQUIRED");
+          setStatusNote("Tap to enable microphone");
         });
     } else {
-      setState("STANDBY");
-      setStatusNote("Tap to speak");
+      setState("PERMISSION_REQUIRED");
+      setStatusNote("Tap to enable microphone");
     }
 
     return () => {
+      if (permStatus) permStatus.onchange = null;
+      document.removeEventListener("visibilitychange", onVisibility);
       if (typeof window !== "undefined" && "speechSynthesis" in window) {
-        window.speechSynthesis.removeEventListener("voiceschanged", handleVoicesChanged);
+        window.speechSynthesis.removeEventListener("voiceschanged", onVoicesChanged);
       }
       stopRecognition();
     };
-  }, [resolveAndLockVoice, stopRecognition]);
+  }, [resolveAndLockVoice, scheduleWakeResume, stopRecognition]);
+
+  // Start/stop wake engine cleanly when moving between auth and authenticated routes
+  React.useEffect(() => {
+    if (!supportsSpeechRecognition || disabledRef.current) return;
+    if (mode === "authenticated" && micPermissionGrantedRef.current && !isSpeakingRef.current) {
+      scheduleWakeResume(250);
+    } else if (mode === "auth_onboarding") {
+      stopRecognition();
+      setIsWakeEngineActive(false);
+    }
+  }, [mode, scheduleWakeResume, stopRecognition, supportsSpeechRecognition]);
 
   const value: JarvisContextValue = {
     state,
     mode,
     statusNote,
     isMicActive,
+    isWakeEngineActive,
     supportsSpeechRecognition,
-    wakeWordMode: "tap_to_speak",
+    wakeWordMode: supportsSpeechRecognition && isWakeEngineActive ? "browser_speech_wake" : "tap_to_speak",
     pendingAction,
     selectedVoice: {
       name: selectedVoiceInfo.name,

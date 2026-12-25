@@ -163,6 +163,24 @@ export function ProjectsPortfolioWorkspace({
   const [showProjects, setShowProjects] = React.useState(
     initialPortfolio?.show_projects ?? true
   );
+  const [showEducation, setShowEducation] = React.useState(
+    initialPortfolio?.show_education ?? true
+  );
+  const [showExperience, setShowExperience] = React.useState(
+    initialPortfolio?.show_experience ?? true
+  );
+  const [showInternships, setShowInternships] = React.useState(
+    initialPortfolio?.show_internships ?? true
+  );
+  const [showCertifications, setShowCertifications] = React.useState(
+    initialPortfolio?.show_certifications ?? true
+  );
+  const [sectionOrder, setSectionOrder] = React.useState<string[]>(
+    initialPortfolio?.section_order && initialPortfolio.section_order.length > 0
+      ? initialPortfolio.section_order
+      : ["about", "education", "skills", "experience", "internships", "projects", "certifications", "achievements"]
+  );
+  const [syncingResume, setSyncingResume] = React.useState(false);
   const [ghLink, setGhLink] = React.useState(initialPortfolio?.social_links?.github ?? "");
   const [liLink, setLiLink] = React.useState(initialPortfolio?.social_links?.linkedin ?? "");
   const [webLink, setWebLink] = React.useState(initialPortfolio?.social_links?.website ?? "");
@@ -434,6 +452,11 @@ export function ProjectsPortfolioWorkspace({
           show_career_goals: showGoals,
           show_achievements: showAchievements,
           show_projects: showProjects,
+          show_education: showEducation,
+          show_experience: showExperience,
+          show_internships: showInternships,
+          show_certifications: showCertifications,
+          section_order: sectionOrder,
           social_links: {
             github: ghLink || null,
             linkedin: liLink || null,
@@ -459,6 +482,53 @@ export function ProjectsPortfolioWorkspace({
     } finally {
       setSavingPf(false);
     }
+  }
+
+  async function handleRefreshFromResume() {
+    setSyncingResume(true);
+    setNotice(null);
+    try {
+      const res = await fetch("/api/portfolio/sync-from-resume", { method: "POST" });
+      const json = (await res.json().catch(() => ({}))) as {
+        portfolio?: PortfolioSettings;
+        syncedFromResumeTitle?: string;
+        preservedManualEdits?: boolean;
+        error?: string;
+      };
+      if (!res.ok || !json.portfolio) {
+        setNotice({ variant: "danger", text: json.error ?? "Could not sync from resume." });
+        return;
+      }
+      if (json.portfolio.headline && !pfHeadline.trim()) setPfHeadline(json.portfolio.headline);
+      if (json.portfolio.bio && !pfBio.trim()) setPfBio(json.portfolio.bio);
+      if (json.portfolio.achievements?.length && !pfAchievements.trim()) {
+        setPfAchievements(json.portfolio.achievements.join("\n"));
+      }
+      if (json.portfolio.social_links?.github && !ghLink.trim()) {
+        setGhLink(json.portfolio.social_links.github);
+      }
+      if (json.portfolio.social_links?.linkedin && !liLink.trim()) {
+        setLiLink(json.portfolio.social_links.linkedin);
+      }
+      if (json.portfolio.social_links?.website && !webLink.trim()) {
+        setWebLink(json.portfolio.social_links.website);
+      }
+      setPfSlug(json.portfolio.slug);
+      setNotice({
+        variant: "success",
+        text: `Synced verified sections from "${json.syncedFromResumeTitle ?? "your primary resume"}"${json.preservedManualEdits ? " while preserving your manual edits" : ""}.`,
+      });
+    } finally {
+      setSyncingResume(false);
+    }
+  }
+
+  function moveSection(index: number, delta: -1 | 1) {
+    const next = [...sectionOrder];
+    const target = index + delta;
+    if (target < 0 || target >= next.length) return;
+    [next[index], next[target]] = [next[target]!, next[index]!];
+    setSectionOrder(next);
   }
 
   const selectedRepoIds = new Set(selectedRepos.map((r) => r.repo_id));
@@ -518,7 +588,7 @@ export function ProjectsPortfolioWorkspace({
           ) : (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
               {projects.map((proj) => (
-                <Card key={proj.id} className="flex flex-col">
+                <Card key={proj.id} className="card-interactive flex flex-col">
                   <CardHeader>
                     <div className="space-y-1 min-w-0">
                       <div className="flex flex-wrap items-center gap-1.5">
@@ -810,14 +880,26 @@ export function ProjectsPortfolioWorkspace({
                   Choose exactly what is visible publicly. Private details stay hidden unless explicitly toggled on.
                 </CardDescription>
               </div>
-              {pfPublic && pfSlug && (
-                <Link href={`/portfolio/${pfSlug}`} target="_blank">
-                  <Button variant="outline" size="sm">
-                    <ExternalLink className="h-3.5 w-3.5" />
-                    Preview public page
-                  </Button>
-                </Link>
-              )}
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  loading={syncingResume}
+                  onClick={() => void handleRefreshFromResume()}
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  Refresh from resume
+                </Button>
+                {pfPublic && pfSlug && (
+                  <Link href={`/portfolio/${pfSlug}`} target="_blank">
+                    <Button variant="outline" size="sm">
+                      <ExternalLink className="h-3.5 w-3.5" />
+                      Preview public page
+                    </Button>
+                  </Link>
+                )}
+              </div>
             </CardHeader>
             <CardContent className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -884,6 +966,10 @@ export function ProjectsPortfolioWorkspace({
                     ["Show skills", showSkills, setShowSkills],
                     ["Show interests", showInterests, setShowInterests],
                     ["Show career goals", showGoals, setShowGoals],
+                    ["Show education", showEducation, setShowEducation],
+                    ["Show work experience", showExperience, setShowExperience],
+                    ["Show internships", showInternships, setShowInternships],
+                    ["Show certifications", showCertifications, setShowCertifications],
                     ["Show achievements", showAchievements, setShowAchievements],
                     ["Show selected projects", showProjects, setShowProjects],
                   ].map(([label, val, setter]) => (
@@ -897,6 +983,40 @@ export function ProjectsPortfolioWorkspace({
                       <span>{label as string}</span>
                     </label>
                   ))}
+                </div>
+
+                <div className="pt-3 border-t border-border-subtle space-y-2">
+                  <p className="text-xs font-semibold uppercase tracking-[0.1em] text-ink-subtle">
+                    Section Order (save to apply)
+                  </p>
+                  <div className="space-y-1.5 max-w-md">
+                    {sectionOrder.map((key, idx) => (
+                      <div
+                        key={key}
+                        className="flex items-center justify-between rounded-[var(--radius-sm)] border border-border-subtle bg-canvas-subtle/50 px-3 py-1.5 text-xs"
+                      >
+                        <span className="capitalize font-medium text-ink">{key}</span>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => moveSection(idx, -1)}
+                            disabled={idx === 0}
+                            className="px-2 py-0.5 rounded border border-border bg-surface text-ink-secondary disabled:opacity-40 cursor-pointer"
+                          >
+                            Up
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => moveSection(idx, 1)}
+                            disabled={idx === sectionOrder.length - 1}
+                            className="px-2 py-0.5 rounded border border-border bg-surface text-ink-secondary disabled:opacity-40 cursor-pointer"
+                          >
+                            Down
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               </div>
 

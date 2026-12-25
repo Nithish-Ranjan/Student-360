@@ -15,8 +15,13 @@ export const metadata: Metadata = {
   title: "Resume & Career",
 };
 
-export default async function ResumeCareerPage() {
+export default async function ResumeCareerPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ tab?: string; action?: string }>;
+}) {
   const { userId, userEmail, profile } = await requireProfilePageSession();
+  const params = await searchParams;
   const supabase = await createClient();
 
   const [resumesRes, analysesRes, matchesRes, gapsRes] = await Promise.all([
@@ -58,6 +63,8 @@ export default async function ResumeCareerPage() {
         initialAnalyses={(analysesRes.data ?? []) as ResumeAnalysisRecord[]}
         initialMatches={(matchesRes.data ?? []) as JobMatchRecord[]}
         initialGaps={(gapsRes.data ?? []) as SkillGapAnalysisRecord[]}
+        initialTab={params.tab}
+        initialAction={params.action}
         migrationWarning={migrationWarning}
       />
     </AppShell>

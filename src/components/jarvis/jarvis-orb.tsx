@@ -1,16 +1,16 @@
 "use client";
 
 import * as React from "react";
-import { Check, Loader2, Mic, MicOff, Volume2, X } from "lucide-react";
+import { Check, Loader2, Mic, MicOff, Pause, X } from "lucide-react";
 import { useJarvis } from "@/components/jarvis/jarvis-provider";
 import { cn } from "@/utils/cn";
 import type { JarvisState } from "@/types/jarvis";
 
 const STATE_LABELS: Record<JarvisState, string> = {
   INITIALIZING: "Initializing",
-  PERMISSION_REQUIRED: "Mic access",
-  STANDBY: "Standby",
-  WAKE_WORD_DETECTED: "Ready",
+  PERMISSION_REQUIRED: "Enable mic",
+  STANDBY: 'Say "Hey JARVIS"',
+  WAKE_WORD_DETECTED: "Wake detected",
   COMMAND_LISTENING: "Listening",
   PROCESSING: "Thinking",
   COLLECTING_INFORMATION: "Follow-up",
@@ -24,8 +24,8 @@ const STATE_LABELS: Record<JarvisState, string> = {
 };
 
 /**
- * Minimal, persistent JARVIS ambient indicator.
- * Strictly NOT a chatbot: no text input, no history, no drawer, no send button.
+ * Refined Pale Sage & Forest Sage JARVIS voice orb.
+ * Strictly NOT a chatbot: zero text input, zero history, zero chat drawer.
  */
 export function JarvisOrb() {
   const {
@@ -33,10 +33,12 @@ export function JarvisOrb() {
     mode,
     statusNote,
     isMicActive,
+    isWakeEngineActive,
     pendingAction,
     activate,
     confirmPending,
     cancelPending,
+    disable,
   } = useJarvis();
 
   const isBusy =
@@ -46,6 +48,12 @@ export function JarvisOrb() {
     state === "INITIALIZING" ||
     state === "RECOVERING";
 
+  const isListeningWake = state === "STANDBY" && isWakeEngineActive;
+  const displayLabel =
+    state === "STANDBY" && !isWakeEngineActive
+      ? "Tap to speak"
+      : STATE_LABELS[state];
+
   return (
     <div
       className="no-print fixed bottom-5 right-5 z-40 flex flex-col items-end gap-2.5 pointer-events-none"
@@ -53,7 +61,7 @@ export function JarvisOrb() {
     >
       {/* Confirmation prompt only when a mutating action awaits explicit approval */}
       {state === "WAITING_FOR_CONFIRMATION" && pendingAction && (
-        <div className="pointer-events-auto max-w-[290px] rounded-[var(--radius-lg)] bg-surface-elevated border border-gold-border px-4 py-3 shadow-md">
+        <div className="modal-enter pointer-events-auto max-w-[300px] rounded-[var(--radius-lg)] bg-surface border border-gold-border px-4 py-3.5 shadow-md">
           <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-gold-hover">
             JARVIS Confirmation
           </p>
@@ -64,7 +72,7 @@ export function JarvisOrb() {
             <button
               type="button"
               onClick={() => void confirmPending()}
-              className="inline-flex h-8 items-center gap-1.5 rounded-[var(--radius-sm)] bg-emerald px-3 text-xs font-medium text-surface-elevated hover:bg-emerald-hover transition-colors cursor-pointer"
+              className="inline-flex h-8 items-center gap-1.5 rounded-[var(--radius-sm)] bg-emerald px-3 text-xs font-medium text-white hover:bg-emerald-hover transition-colors cursor-pointer"
             >
               <Check className="h-3.5 w-3.5" />
               Confirm
@@ -81,84 +89,121 @@ export function JarvisOrb() {
         </div>
       )}
 
-      {/* Compact persistent voice indicator pill */}
-      <button
-        type="button"
-        onClick={() => void activate()}
-        aria-label={`JARVIS voice assistant — ${STATE_LABELS[state]}. ${statusNote}`}
-        title={
-          mode === "auth_onboarding"
-            ? "JARVIS (Limited onboarding voice guidance — never speak passwords)"
-            : "JARVIS Voice Assistant — Tap to speak"
-        }
-        className={cn(
-          "pointer-events-auto group flex items-center gap-2.5 rounded-full border pl-2 pr-3.5 py-2 shadow-md transition-all duration-200 cursor-pointer",
-          isMicActive
-            ? "bg-emerald text-surface-elevated border-emerald-deep"
-            : state === "SPEAKING"
-            ? "bg-surface-elevated text-ink border-emerald-border"
-            : state === "WAITING_FOR_CONFIRMATION"
-            ? "bg-gold-soft text-ink border-gold-border"
-            : state === "ERROR" || state === "PERMISSION_REQUIRED"
-            ? "bg-surface-elevated text-ink border-warning-border"
-            : "bg-surface-elevated/95 text-ink border-border-strong hover:border-emerald/50 backdrop-blur-sm"
+      <div className="pointer-events-auto flex items-center gap-1.5">
+        {/* Small pause toggle shown only when automatic wake standby is actively listening */}
+        {isListeningWake && (
+          <button
+            type="button"
+            onClick={disable}
+            aria-label="Pause JARVIS wake-word listening"
+            title="Pause wake-word listening"
+            className="flex h-9 w-9 items-center justify-center rounded-full border border-border bg-surface text-ink-muted hover:text-ink hover:bg-canvas-subtle shadow-sm transition-all cursor-pointer active:scale-95"
+          >
+            <Pause className="h-3.5 w-3.5" />
+          </button>
         )}
-      >
-        <span className="relative flex h-8 w-8 items-center justify-center rounded-full">
-          {isMicActive && (
-            <span
-              aria-hidden="true"
-              className="jarvis-ring-pulse absolute inset-0 rounded-full bg-gold/45"
-            />
+
+        {/* Primary compact voice indicator orb */}
+        <button
+          type="button"
+          onClick={() => void activate()}
+          aria-label={`JARVIS voice assistant — ${displayLabel}. ${statusNote}`}
+          title={
+            mode === "auth_onboarding"
+              ? "JARVIS (Limited onboarding voice guidance — never speak passwords)"
+              : isWakeEngineActive
+              ? 'JARVIS wake listening active — say "Hey JARVIS" or tap to speak'
+              : "JARVIS Voice Assistant — Tap to speak"
+          }
+          className={cn(
+            "group flex items-center gap-2.5 rounded-full border pl-2 pr-4 py-2 shadow-md transition-all duration-200 cursor-pointer active:scale-[0.98]",
+            isMicActive
+              ? "bg-emerald text-white border-emerald-deep"
+              : state === "WAKE_WORD_DETECTED"
+              ? "bg-emerald text-white border-gold"
+              : state === "SPEAKING"
+              ? "bg-surface text-ink border-sage"
+              : state === "WAITING_FOR_CONFIRMATION"
+              ? "bg-gold-soft text-ink border-gold-border"
+              : state === "ERROR" || state === "PERMISSION_REQUIRED"
+              ? "bg-surface text-ink border-warning-border"
+              : isListeningWake
+              ? "bg-surface text-ink border-emerald-border hover:border-emerald"
+              : "bg-surface text-ink border-border hover:border-sage hover:bg-canvas-subtle/60"
           )}
-          {state === "SPEAKING" && (
+        >
+          <span className="relative flex h-8 w-8 items-center justify-center rounded-full">
+            {isListeningWake && (
+              <span
+                aria-hidden="true"
+                className="jarvis-ring-pulse absolute inset-0 rounded-full bg-sage/30"
+              />
+            )}
+            {state === "WAKE_WORD_DETECTED" && (
+              <span
+                aria-hidden="true"
+                className="jarvis-ring-wake absolute inset-0 rounded-full bg-gold/55"
+              />
+            )}
+            {isMicActive && (
+              <span
+                aria-hidden="true"
+                className="jarvis-ring-pulse absolute inset-0 rounded-full bg-gold/45"
+              />
+            )}
+            {isBusy && (
+              <span
+                aria-hidden="true"
+                className="jarvis-ring-orbit absolute -inset-0.5 rounded-full border-2 border-transparent border-t-gold border-r-emerald"
+              />
+            )}
             <span
-              aria-hidden="true"
-              className="jarvis-ring-pulse absolute inset-0 rounded-full bg-emerald/25"
-            />
-          )}
-          <span
-            className={cn(
-              "relative flex h-8 w-8 items-center justify-center rounded-full transition-colors",
-              isMicActive
-                ? "bg-surface-elevated/20 text-surface-elevated"
-                : state === "DISABLED"
-                ? "bg-canvas-subtle text-ink-subtle"
-                : state === "SPEAKING"
-                ? "bg-emerald-soft text-emerald"
-                : "bg-emerald text-surface-elevated"
-            )}
-          >
-            {isBusy ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : state === "SPEAKING" ? (
-              <Volume2 className="h-4 w-4" />
-            ) : state === "DISABLED" ? (
-              <MicOff className="h-4 w-4" />
-            ) : (
-              <Mic className="h-4 w-4" />
-            )}
+              className={cn(
+                "relative flex h-8 w-8 items-center justify-center rounded-full transition-colors",
+                isMicActive || state === "WAKE_WORD_DETECTED"
+                  ? "bg-white/20 text-white"
+                  : state === "DISABLED"
+                  ? "bg-pale-sage text-ink-subtle"
+                  : state === "SPEAKING"
+                  ? "bg-pale-sage text-emerald"
+                  : "bg-emerald text-white"
+              )}
+            >
+              {isBusy ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : state === "SPEAKING" ? (
+                <span className="flex items-end gap-[2px] h-3.5" aria-hidden="true">
+                  <span className="jarvis-eq-bar w-[2.5px] h-2 rounded-full bg-emerald" style={{ animationDelay: "0ms" }} />
+                  <span className="jarvis-eq-bar w-[2.5px] h-3.5 rounded-full bg-emerald" style={{ animationDelay: "150ms" }} />
+                  <span className="jarvis-eq-bar w-[2.5px] h-2.5 rounded-full bg-emerald" style={{ animationDelay: "300ms" }} />
+                </span>
+              ) : state === "DISABLED" ? (
+                <MicOff className="h-4 w-4" />
+              ) : (
+                <Mic className="h-4 w-4" />
+              )}
+            </span>
           </span>
-        </span>
-        <span className="flex flex-col items-start text-left leading-tight">
-          <span
-            className={cn(
-              "text-[11px] font-semibold tracking-[0.12em] uppercase",
-              isMicActive ? "text-surface-elevated" : "text-ink"
-            )}
-          >
-            JARVIS
+          <span className="flex flex-col items-start text-left leading-tight">
+            <span
+              className={cn(
+                "text-[11px] font-semibold tracking-[0.12em] uppercase",
+                isMicActive || state === "WAKE_WORD_DETECTED" ? "text-white" : "text-ink"
+              )}
+            >
+              JARVIS
+            </span>
+            <span
+              className={cn(
+                "text-[11px]",
+                isMicActive || state === "WAKE_WORD_DETECTED" ? "text-pale-sage" : "text-ink-muted"
+              )}
+            >
+              {displayLabel}
+            </span>
           </span>
-          <span
-            className={cn(
-              "text-[11px]",
-              isMicActive ? "text-surface-elevated/85" : "text-ink-muted"
-            )}
-          >
-            {STATE_LABELS[state]}
-          </span>
-        </span>
-      </button>
+        </button>
+      </div>
     </div>
   );
 }

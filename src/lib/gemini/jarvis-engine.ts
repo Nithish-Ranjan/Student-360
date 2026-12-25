@@ -1,6 +1,7 @@
 import { z } from "zod";
-import { createGeminiClient, getGeminiModel, isGeminiConfigured } from "@/lib/gemini/client";
+import { createGeminiClient, getGeminiConfig, isGeminiConfigured } from "@/lib/gemini/client";
 import { describeActionsForPrompt } from "@/lib/jarvis/action-registry";
+import { matchFastPathCommand } from "@/lib/jarvis/fast-path";
 import {
   JARVIS_ACTION_NAMES,
   type JarvisDecision,
@@ -118,7 +119,12 @@ export async function interpretJarvisUtterance(options: {
   pendingActionSummary?: string;
   profileContext?: JarvisProfileContext;
 }): Promise<JarvisDecision> {
-  if (!isGeminiConfigured()) {
+  if (!isGeminiConfigured("jarvis")) {
+    // Allow deterministic zero-token commands even if Gemini key is missing
+    if (options.mode === "authenticated" && !options.followUpContext && !options.pendingActionSummary) {
+      const fast = matchFastPathCommand(options.utterance);
+      if (fast) return fast;
+    }
     throw new JarvisEngineError(
       "GEMINI_API_KEY is not configured.",
       "Gemini reasoning is not configured on the server yet. Please add GEMINI_API_KEY to enable JARVIS.",
@@ -126,8 +132,14 @@ export async function interpretJarvisUtterance(options: {
     );
   }
 
-  const ai = createGeminiClient();
-  const model = getGeminiModel();
+  // Zero-token fast path for unmistakable direct commands (navigation, dialogs, direct reads)
+  if (options.mode === "authenticated" && !options.followUpContext && !options.pendingActionSummary) {
+    const fast = matchFastPathCommand(options.utterance);
+    if (fast) return fast;
+  }
+
+  const ai = createGeminiClient("jarvis");
+  const model = getGeminiConfig("jarvis").model;
 
   const parts: string[] = [];
   if (options.pendingActionSummary) {
@@ -150,7 +162,8 @@ export async function interpretJarvisUtterance(options: {
           options.profileContext
         ),
         responseMimeType: "application/json",
-        temperature: 0.2,
+        temperature: 0.15,
+        maxOutputTokens: 320,
       },
     });
     responseText = response.text?.trim();

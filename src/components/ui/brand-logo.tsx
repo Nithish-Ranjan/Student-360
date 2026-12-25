@@ -10,19 +10,19 @@ export function BrandLogo({
 }) {
   return (
     <div className={cn("inline-flex items-center gap-2.5 select-none", className)}>
-      <div className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-[11px] bg-emerald text-surface-elevated shadow-xs border border-emerald-deep/20">
+      <div className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-[11px] bg-emerald text-white shadow-xs border border-emerald-deep/15">
         <svg
           width="20"
           height="20"
           viewBox="0 0 24 24"
           fill="none"
           aria-hidden="true"
-          className="text-surface-elevated"
+          className="text-white"
         >
-          <circle cx="12" cy="12" r="8.25" stroke="currentColor" strokeWidth="1.6" strokeOpacity="0.9" />
+          <circle cx="12" cy="12" r="8.25" stroke="currentColor" strokeWidth="1.6" strokeOpacity="0.92" />
           <path
             d="M12 3.75A8.25 8.25 0 0 1 20.25 12"
-            stroke="#d4b475"
+            stroke="#c6a66a"
             strokeWidth="2.1"
             strokeLinecap="round"
           />

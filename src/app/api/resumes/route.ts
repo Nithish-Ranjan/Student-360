@@ -64,7 +64,20 @@ export async function POST(request: Request) {
         .eq("user_id", user.id);
     }
 
-    const { data, error } = await supabase
+    // Duplicate check for repeated upload confirmations
+    if (parsed.data.source_file_hash) {
+      const { data: dup, error: dupErr } = await supabase
+        .from("resumes")
+        .select("*")
+        .eq("user_id", user.id)
+        .eq("source_file_hash", parsed.data.source_file_hash)
+        .maybeSingle();
+      if (!dupErr && dup) {
+        return NextResponse.json({ resume: dup, deduplicated: true, verified: true });
+      }
+    }
+
+    let { data, error } = await supabase
       .from("resumes")
       .insert({
         user_id: user.id,
@@ -72,9 +85,31 @@ export async function POST(request: Request) {
         template: parsed.data.template,
         is_primary: parsed.data.is_primary ?? false,
         content,
+        source_file_path: parsed.data.source_file_path ?? null,
+        source_file_name: parsed.data.source_file_name ?? null,
+        source_file_mime: parsed.data.source_file_mime ?? null,
+        source_file_hash: parsed.data.source_file_hash ?? null,
+        extraction_status: parsed.data.extraction_status ?? "manual",
       })
       .select("*")
       .single();
+
+    // Graceful fallback if optional migration 0005 source_file_* columns are not applied yet
+    if (error && (error.code === "PGRST204" || error.message.toLowerCase().includes("column"))) {
+      const retry = await supabase
+        .from("resumes")
+        .insert({
+          user_id: user.id,
+          title: parsed.data.title,
+          template: parsed.data.template,
+          is_primary: parsed.data.is_primary ?? false,
+          content,
+        })
+        .select("*")
+        .single();
+      data = retry.data;
+      error = retry.error;
+    }
 
     if (error || !data) {
       if (isMigrationMissingError(error)) {

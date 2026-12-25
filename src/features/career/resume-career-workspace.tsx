@@ -37,6 +37,7 @@ import { Button } from "@/components/ui/button";
 import { Input, Select, Textarea } from "@/components/ui/input";
 import { Alert, EmptyState } from "@/components/ui/alert";
 import { ResumePreview } from "@/features/career/resume-preview";
+import { ResumeOnboardingPanel } from "@/features/career/resume-onboarding-panel";
 import { buildInitialResumeContent } from "@/features/career/resume-helpers";
 import { formatShortDate, parseCommaList } from "@/utils/cn";
 
@@ -79,6 +80,8 @@ export function ResumeCareerWorkspace({
   initialAnalyses,
   initialMatches,
   initialGaps,
+  initialTab,
+  initialAction,
   migrationWarning,
 }: {
   profile: StudentProfile;
@@ -86,9 +89,16 @@ export function ResumeCareerWorkspace({
   initialAnalyses: ResumeAnalysisRecord[];
   initialMatches: JobMatchRecord[];
   initialGaps: SkillGapAnalysisRecord[];
+  initialTab?: string;
+  initialAction?: string;
   migrationWarning: string | null;
 }) {
-  const [tab, setTab] = React.useState<CareerTab>("builder");
+  const startTab: CareerTab =
+    initialTab === "analyzer" || initialTab === "matcher" || initialTab === "gaps"
+      ? initialTab
+      : "builder";
+  const [tab, setTab] = React.useState<CareerTab>(startTab);
+  const [editingOpen, setEditingOpen] = React.useState(false);
   const [resumes, setResumes] = React.useState<StudentResume[]>(initialResumes);
   const [selectedId, setSelectedId] = React.useState<string | null>(
     initialResumes[0]?.id ?? null
@@ -125,8 +135,22 @@ export function ResumeCareerWorkspace({
   const [saveState, setSaveState] = React.useState<"idle" | "saving" | "saved" | "error">("idle");
   const [saveError, setSaveError] = React.useState<string | null>(null);
   const [creating, setCreating] = React.useState(false);
+  const [onboardingModal, setOnboardingModal] = React.useState<"upload" | "create" | null>(
+    initialAction === "upload" || initialAction === "create" ? initialAction : null
+  );
   const [deleteOpen, setDeleteOpen] = React.useState(false);
   const [deleting, setDeleting] = React.useState(false);
+
+  // Sync URL action/tab triggers (used when JARVIS navigates directly to Upload/Create/Analyzer/Skill Gaps)
+  React.useEffect(() => {
+    if (initialAction === "upload" || initialAction === "create") {
+      setTab("builder");
+      setOnboardingModal(initialAction);
+    }
+    if (initialTab === "analyzer" || initialTab === "matcher" || initialTab === "gaps") {
+      setTab(initialTab);
+    }
+  }, [initialAction, initialTab]);
 
   // Sync editor state when switching versions
   const hydratingRef = React.useRef(true);
@@ -197,37 +221,15 @@ export function ResumeCareerWorkspace({
     return () => window.clearTimeout(timer);
   }, [selectedId, title, template, content, saveResume]);
 
-  async function handleCreateResume(customTitle?: string) {
-    setCreating(true);
-    setSaveError(null);
-    try {
-      const nextTitle =
-        customTitle ??
-        (resumes.length === 0 ? "Primary Student Resume" : `Resume Version ${resumes.length + 1}`);
-      const res = await fetch("/api/resumes", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          title: nextTitle,
-          template: "classic_editorial",
-          is_primary: resumes.length === 0,
-        }),
-      });
-      const json = (await res.json().catch(() => ({}))) as {
-        resume?: StudentResume;
-        error?: string;
-      };
-      if (!res.ok || !json.resume) {
-        setSaveError(json.error ?? "Could not create resume.");
-        return;
-      }
-      setResumes((prev) => [json.resume!, ...prev]);
-      setSelectedId(json.resume.id);
-    } catch {
-      setSaveError("Network error while creating resume.");
-    } finally {
-      setCreating(false);
-    }
+  function handleOnboardingSaved(newResume: StudentResume) {
+    setResumes((prev) => {
+      const exists = prev.some((r) => r.id === newResume.id);
+      return exists ? prev.map((r) => (r.id === newResume.id ? newResume : r)) : [newResume, ...prev];
+    });
+    setSelectedId(newResume.id);
+    setOnboardingModal(null);
+    setEditingOpen(false);
+    setTab("builder");
   }
 
   async function handleDuplicateVersion() {
@@ -424,7 +426,24 @@ export function ResumeCareerWorkspace({
               Export PDF / Print
             </Button>
           )}
-          <Button size="sm" loading={creating} onClick={() => void handleCreateResume()}>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setTab("builder");
+              setOnboardingModal("upload");
+            }}
+          >
+            <Upload className="h-4 w-4" />
+            Upload PDF / DOCX
+          </Button>
+          <Button
+            size="sm"
+            onClick={() => {
+              setTab("builder");
+              setOnboardingModal("create");
+            }}
+          >
             <Plus className="h-4 w-4" />
             New resume
           </Button>
@@ -443,41 +462,46 @@ export function ResumeCareerWorkspace({
         </Alert>
       )}
 
-      <div className="no-print">
-        <TabsBar
-          active={tab}
-          onChange={setTab}
-          tabs={[
-            { value: "builder", label: "Resume Builder", icon: <FileText className="h-4 w-4" />, badge: resumes.length },
-            { value: "analyzer", label: "AI Analyzer", icon: <Sparkles className="h-4 w-4" />, badge: analyses.length },
-            { value: "matcher", label: "Job Matcher", icon: <Briefcase className="h-4 w-4" />, badge: matches.length },
-            { value: "gaps", label: "Skill Gaps", icon: <Target className="h-4 w-4" />, badge: gaps.length },
-          ]}
-        />
-      </div>
+      {resumes.length > 0 && !onboardingModal && (
+        <div className="no-print">
+          <TabsBar
+            active={tab}
+            onChange={setTab}
+            tabs={[
+              { value: "builder", label: "My Resume", icon: <FileText className="h-4 w-4" />, badge: resumes.length },
+              { value: "analyzer", label: "AI Analyzer", icon: <Sparkles className="h-4 w-4" />, badge: analyses.length },
+              { value: "matcher", label: "Job Match", icon: <Briefcase className="h-4 w-4" />, badge: matches.length },
+              { value: "gaps", label: "Skill Gaps", icon: <Target className="h-4 w-4" />, badge: gaps.length },
+            ]}
+          />
+        </div>
+      )}
 
       {/* TAB 1: RESUME BUILDER */}
       {tab === "builder" && (
         <div className="space-y-5">
-          {resumes.length === 0 ? (
-            <EmptyState
-              icon={<FileText className="h-5 w-5" />}
-              title="No resumes yet"
-              description="Create your first resume version. We pre-fill only the real details already saved in your STUDENT 360 profile—never invented experience."
-              action={
-                <Button onClick={() => void handleCreateResume("Primary Student Resume")} loading={creating}>
-                  <Plus className="h-4 w-4" />
-                  Create my first resume
-                </Button>
-              }
+          {onboardingModal ? (
+            <ResumeOnboardingPanel
+              profile={profile}
+              isFirstResume={resumes.length === 0}
+              initialMode={onboardingModal}
+              onSaved={handleOnboardingSaved}
+              onCancel={() => setOnboardingModal(null)}
+            />
+          ) : resumes.length === 0 ? (
+            <ResumeOnboardingPanel
+              profile={profile}
+              isFirstResume
+              initialMode="choice"
+              onSaved={handleOnboardingSaved}
             />
           ) : (
             <>
-              {/* Version & template toolbar */}
+              {/* Focused resume overview & action bar (progressive disclosure) */}
               <Card className="no-print">
                 <CardContent className="p-4 flex flex-wrap items-end justify-between gap-4">
                   <div className="flex flex-wrap items-end gap-3 flex-1 min-w-[260px]">
-                    <div className="w-full sm:w-64">
+                    <div className="w-full sm:w-60">
                       <Select
                         label="Resume version"
                         value={selectedId ?? ""}
@@ -491,7 +515,7 @@ export function ResumeCareerWorkspace({
                         ))}
                       </Select>
                     </div>
-                    <div className="w-full sm:w-52">
+                    <div className="w-full sm:w-48">
                       <Select
                         label="Template"
                         value={template}
@@ -504,23 +528,49 @@ export function ResumeCareerWorkspace({
                         ))}
                       </Select>
                     </div>
+                    {selectedResume?.source_file_name && (
+                      <div className="pb-2">
+                        <Badge variant="emerald">
+                          Imported: {selectedResume.source_file_name}
+                        </Badge>
+                      </div>
+                    )}
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-xs text-ink-muted mr-1">
                       {saveState === "saving"
-                        ? "Saving to Supabase..."
+                        ? "Saving..."
                         : saveState === "saved"
-                        ? "Saved & verified"
+                        ? "Saved"
                         : saveState === "error"
                         ? "Save failed"
                         : "Ready"}
                     </span>
+                    <Button
+                      size="sm"
+                      variant={editingOpen ? "primary" : "outline"}
+                      onClick={() => setEditingOpen((v) => !v)}
+                    >
+                      {editingOpen ? "Done editing" : "Edit resume"}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setTab("analyzer")}
+                    >
+                      <Sparkles className="h-3.5 w-3.5" /> Analyze
+                    </Button>
                     {!selectedResume?.is_primary && (
-                      <Button variant="outline" size="sm" onClick={() => void handleSetPrimary()}>
+                      <Button variant="ghost" size="sm" onClick={() => void handleSetPrimary()}>
                         Set primary
                       </Button>
                     )}
-                    <Button variant="outline" size="sm" onClick={() => void handleDuplicateVersion()}>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      loading={creating}
+                      onClick={() => void handleDuplicateVersion()}
+                    >
                       Duplicate
                     </Button>
                     <Button
@@ -536,8 +586,8 @@ export function ResumeCareerWorkspace({
               </Card>
 
               <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
-                {/* Editor column */}
-                <div className="no-print xl:col-span-6 space-y-4">
+                {/* Editor column shown ONLY when student clicks Edit Resume */}
+                <div className={editingOpen ? "no-print xl:col-span-6 space-y-4 page-enter" : "hidden"}>
                   <Card>
                     <CardHeader>
                       <div>
@@ -1142,8 +1192,8 @@ export function ResumeCareerWorkspace({
                   </Card>
                 </div>
 
-                {/* Live printable preview column */}
-                <div className="xl:col-span-6 xl:sticky xl:top-6">
+                {/* Live printable preview column — expands cleanly when editor is collapsed */}
+                <div className={editingOpen ? "xl:col-span-6 xl:sticky xl:top-6" : "xl:col-span-10 xl:col-start-2"}>
                   <ResumePreview content={content} template={template} />
                 </div>
               </div>
@@ -1236,12 +1286,34 @@ export function ResumeCareerWorkspace({
                           <p className="text-ink-secondary">{a.relevance_notes}</p>
                         </div>
                       )}
+                      {a.formatting_feedback && (
+                        <div className="rounded-[var(--radius-md)] border border-border-subtle bg-canvas-subtle/50 p-3">
+                          <p className="font-semibold text-ink mb-1">Formatting Feedback</p>
+                          <p className="text-ink-secondary">{a.formatting_feedback}</p>
+                        </div>
+                      )}
+                      {a.content_feedback && (
+                        <div className="rounded-[var(--radius-md)] border border-border-subtle bg-canvas-subtle/50 p-3">
+                          <p className="font-semibold text-ink mb-1">Content Feedback</p>
+                          <p className="text-ink-secondary">{a.content_feedback}</p>
+                        </div>
+                      )}
                     </div>
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2 border-t border-border-subtle">
+                    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 pt-2 border-t border-border-subtle">
                       <div>
                         <p className="text-xs font-semibold uppercase tracking-[0.08em] text-success mb-1.5">Strengths</p>
                         <ul className="list-disc pl-4 space-y-1 text-xs text-ink-secondary">
                           {a.strengths.map((s, i) => <li key={i}>{s}</li>)}
+                        </ul>
+                      </div>
+                      <div>
+                        <p className="text-xs font-semibold uppercase tracking-[0.08em] text-danger mb-1.5">Weaknesses</p>
+                        <ul className="list-disc pl-4 space-y-1 text-xs text-ink-secondary">
+                          {(a.weaknesses ?? []).length > 0 ? (
+                            (a.weaknesses ?? []).map((w, i) => <li key={i}>{w}</li>)
+                          ) : (
+                            <li className="list-none text-ink-muted">None listed</li>
+                          )}
                         </ul>
                       </div>
                       <div>
@@ -1343,6 +1415,12 @@ export function ResumeCareerWorkspace({
               <CardContent className="space-y-4 text-sm">
                 <ProgressBar value={m.match_score} />
                 <p className="text-ink-secondary leading-relaxed">{m.explanation}</p>
+                {m.qualification_match && (
+                  <div className="rounded-[var(--radius-md)] border border-border-subtle bg-canvas-subtle/50 p-3 text-xs">
+                    <p className="font-semibold text-ink mb-0.5">Qualification Match</p>
+                    <p className="text-ink-secondary">{m.qualification_match}</p>
+                  </div>
+                )}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div>
                     <p className="text-xs font-semibold uppercase tracking-[0.08em] text-success mb-1.5">Matching Skills</p>
@@ -1428,20 +1506,42 @@ export function ResumeCareerWorkspace({
                 </div>
               </CardHeader>
               <CardContent className="space-y-4 text-sm">
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                   <div>
-                    <p className="text-xs font-semibold uppercase tracking-[0.08em] text-success mb-1.5">Strengths</p>
+                    <p className="text-xs font-semibold uppercase tracking-[0.08em] text-success mb-1.5">Existing Skills</p>
                     <div className="flex flex-wrap gap-1.5">
-                      {g.strengths.map((s) => <Badge key={s} variant="emerald">{s}</Badge>)}
+                      {(g.current_skills.length > 0 ? g.current_skills : g.strengths).map((s) => (
+                        <Badge key={s} variant="emerald">{s}</Badge>
+                      ))}
                     </div>
                   </div>
                   <div>
-                    <p className="text-xs font-semibold uppercase tracking-[0.08em] text-warning mb-1.5">Skill Gaps</p>
+                    <p className="text-xs font-semibold uppercase tracking-[0.08em] text-gold-hover mb-1.5">Partially Matching</p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {(g.partially_matching_skills ?? []).length > 0 ? (
+                        (g.partially_matching_skills ?? []).map((s) => (
+                          <Badge key={s} variant="gold">{s}</Badge>
+                        ))
+                      ) : (
+                        <span className="text-xs text-ink-muted">None flagged</span>
+                      )}
+                    </div>
+                  </div>
+                  <div>
+                    <p className="text-xs font-semibold uppercase tracking-[0.08em] text-warning mb-1.5">Missing Skills</p>
                     <div className="flex flex-wrap gap-1.5">
                       {g.skill_gaps.map((s) => <Badge key={s} variant="warning">{s}</Badge>)}
                     </div>
                   </div>
                 </div>
+                {(g.improvement_plan ?? []).length > 0 && (
+                  <div className="border-t border-border-subtle pt-3">
+                    <p className="text-xs font-semibold uppercase tracking-[0.08em] text-emerald mb-1.5">Practical Improvement Plan</p>
+                    <ol className="list-decimal pl-5 space-y-1 text-xs text-ink-secondary">
+                      {(g.improvement_plan ?? []).map((step, i) => <li key={i}>{step}</li>)}
+                    </ol>
+                  </div>
+                )}
                 {g.recommended_resources.length > 0 && (
                   <div className="border-t border-border-subtle pt-3">
                     <p className="text-xs font-semibold uppercase tracking-[0.08em] text-emerald mb-2">Recommended Resources</p>

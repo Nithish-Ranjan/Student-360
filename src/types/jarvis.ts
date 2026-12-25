@@ -24,8 +24,12 @@ export const JARVIS_ACTION_NAMES = [
   "get_profile",
   "update_profile",
   "create_task",
-  // Phase 2 navigation
+  // Phase 2 navigation & direct dialogs
   "navigate_resume",
+  "open_resume_upload",
+  "open_resume_create",
+  "open_resume_analyzer",
+  "open_skill_gaps",
   "navigate_learning",
   "navigate_projects",
   "navigate_portfolio",

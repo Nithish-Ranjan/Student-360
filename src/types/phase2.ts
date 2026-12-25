@@ -80,6 +80,11 @@ export interface StudentResume {
   template: ResumeTemplate;
   is_primary: boolean;
   content: ResumeContent;
+  source_file_path?: string | null;
+  source_file_name?: string | null;
+  source_file_mime?: string | null;
+  source_file_hash?: string | null;
+  extraction_status?: "manual" | "extracted" | "reviewed";
   created_at: string;
   updated_at: string;
 }
@@ -94,7 +99,10 @@ export interface ResumeAnalysisRecord {
   structure_notes: string | null;
   completeness_notes: string | null;
   relevance_notes: string | null;
+  formatting_feedback?: string | null;
+  content_feedback?: string | null;
   strengths: string[];
+  weaknesses?: string[];
   missing_info: string[];
   recommendations: string[];
   model_used: string;
@@ -110,9 +118,11 @@ export interface JobMatchRecord {
   job_description: string;
   match_score: number;
   explanation: string;
+  qualification_match?: string | null;
   matching_skills: string[];
   missing_skills: string[];
   relevant_experience: string[];
+  improvement_areas?: string[];
   recommendations: string[];
   model_used: string;
   created_at: string;
@@ -137,8 +147,10 @@ export interface SkillGapAnalysisRecord {
   target_role: string;
   required_skills: string[];
   current_skills: string[];
+  partially_matching_skills?: string[];
   strengths: string[];
   skill_gaps: string[];
+  improvement_plan?: string[];
   recommended_resources: SkillGapResourceSuggestion[];
   recommended_projects: SkillGapProjectSuggestion[];
   model_used: string;
@@ -308,6 +320,16 @@ export type PortfolioTheme =
   | "sage_minimal"
   | "classic_academic";
 
+export type PortfolioSectionKey =
+  | "about"
+  | "education"
+  | "skills"
+  | "experience"
+  | "internships"
+  | "projects"
+  | "certifications"
+  | "achievements";
+
 export interface PortfolioSettings {
   user_id: string;
   slug: string;
@@ -316,6 +338,7 @@ export interface PortfolioSettings {
   bio: string | null;
   achievements: string[];
   theme: PortfolioTheme;
+  section_order?: PortfolioSectionKey[];
   show_email: boolean;
   show_phone: boolean;
   show_college: boolean;
@@ -325,6 +348,13 @@ export interface PortfolioSettings {
   show_career_goals: boolean;
   show_achievements: boolean;
   show_projects: boolean;
+  show_education?: boolean;
+  show_experience?: boolean;
+  show_internships?: boolean;
+  show_certifications?: boolean;
+  resume_snapshot?: Partial<ResumeContent>;
+  last_synced_resume_id?: string | null;
+  last_synced_at?: string | null;
   social_links: PortfolioSocialLinks;
   created_at: string;
   updated_at: string;
@@ -336,6 +366,7 @@ export interface PublicPortfolioPayload {
   headline: string | null;
   bio: string | null;
   social_links: PortfolioSocialLinks;
+  section_order?: PortfolioSectionKey[];
   full_name: string;
   email: string | null;
   phone: string | null;
@@ -347,9 +378,15 @@ export interface PublicPortfolioPayload {
   course_duration_years: number | null;
   expected_graduation_year: number | null;
   skills: string[];
+  soft_skills?: string[];
   interests: string[];
   career_goals: string | null;
   achievements: string[];
+  education?: ResumeEducationItem[];
+  work_experience?: ResumeExperienceItem[];
+  internships?: ResumeExperienceItem[];
+  certifications?: ResumeCertificationItem[];
+  resume_projects?: ResumeProjectItem[];
   projects: {
     id: string;
     title: string;

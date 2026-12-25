@@ -9,17 +9,17 @@ export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElemen
 
 const variantClasses: Record<NonNullable<ButtonProps["variant"]>, string> = {
   primary:
-    "bg-emerald text-surface-elevated hover:bg-emerald-hover border border-emerald shadow-xs",
+    "bg-emerald text-white hover:bg-emerald-hover active:scale-[0.985] border border-emerald shadow-xs hover:shadow-sm",
   secondary:
-    "bg-canvas-subtle text-ink hover:bg-surface-inset border border-border",
+    "bg-canvas-subtle text-ink hover:bg-surface-inset active:scale-[0.985] border border-border",
   outline:
-    "bg-transparent text-ink hover:bg-surface-elevated border border-border-strong",
+    "bg-surface text-ink hover:bg-canvas-subtle hover:border-sage active:scale-[0.985] border border-border-strong",
   ghost:
-    "bg-transparent text-ink-secondary hover:bg-canvas-subtle hover:text-ink border border-transparent",
+    "bg-transparent text-ink-secondary hover:bg-canvas-subtle hover:text-ink active:scale-[0.985] border border-transparent",
   danger:
-    "bg-danger text-surface-elevated hover:opacity-90 border border-danger shadow-xs",
+    "bg-danger text-white hover:opacity-92 active:scale-[0.985] border border-danger shadow-xs",
   gold:
-    "bg-gold text-surface-elevated hover:bg-gold-hover border border-gold shadow-xs",
+    "bg-gold text-white hover:bg-gold-hover active:scale-[0.985] border border-gold shadow-xs hover:shadow-sm",
 };
 
 const sizeClasses: Record<NonNullable<ButtonProps["size"]>, string> = {

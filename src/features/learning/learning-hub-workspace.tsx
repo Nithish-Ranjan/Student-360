@@ -687,7 +687,7 @@ export function LearningHubWorkspace({
             {filteredResources.map((r) => {
               const inPlan = savedResourceIds.has(r.id);
               return (
-                <Card key={r.id} className="flex flex-col">
+                <Card key={r.id} className="card-interactive flex flex-col">
                   <CardContent className="p-5 flex-1 flex flex-col justify-between gap-4">
                     <div className="space-y-2">
                       <div className="flex flex-wrap items-center gap-1.5">

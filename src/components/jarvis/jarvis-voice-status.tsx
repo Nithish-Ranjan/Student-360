@@ -5,7 +5,7 @@ import { useJarvis } from "@/components/jarvis/jarvis-provider";
 import { Badge } from "@/components/ui/card";
 
 export function JarvisVoiceStatus() {
-  const { selectedVoice } = useJarvis();
+  const { selectedVoice, isWakeEngineActive, wakeWordMode } = useJarvis();
 
   const label = selectedVoice.name
     ? `${selectedVoice.name} (${selectedVoice.lang})`
@@ -23,19 +23,34 @@ export function JarvisVoiceStatus() {
       : { text: "Unavailable", variant: "neutral" as const };
 
   return (
-    <div className="flex items-start justify-between gap-4 py-2 border-t border-border-subtle">
-      <div>
-        <p className="font-medium text-ink">JARVIS voice synthesis</p>
-        <p className="text-xs text-ink-muted">
-          Locked consistently to: {label}
-          {selectedVoice.tier === "fallback"
-            ? " (no confirmed male British/Indian voice available in this browser)"
-            : ""}
-        </p>
+    <div className="space-y-3 border-t border-border-subtle pt-3">
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <p className="font-medium text-ink">Automatic wake-word detection</p>
+          <p className="text-xs text-ink-muted">
+            {wakeWordMode === "browser_speech_wake" && isWakeEngineActive
+              ? 'Active via browser SpeechRecognition listening for "Hey JARVIS" while this tab is open and visible.'
+              : "Not actively listening (paused, tab hidden, or awaiting microphone permission). Tap the JARVIS orb to speak anytime."}
+          </p>
+        </div>
+        <Badge variant={isWakeEngineActive ? "success" : "neutral"} className="shrink-0">
+          {isWakeEngineActive ? "Wake active" : "Tap fallback"}
+        </Badge>
       </div>
-      <Badge variant={tierBadge.variant} className="shrink-0">
-        {tierBadge.text}
-      </Badge>
+      <div className="flex items-start justify-between gap-4 pt-2 border-t border-border-subtle">
+        <div>
+          <p className="font-medium text-ink">JARVIS voice synthesis</p>
+          <p className="text-xs text-ink-muted">
+            Locked consistently to: {label}
+            {selectedVoice.tier === "fallback"
+              ? " (no confirmed male British/Indian voice available in this browser)"
+              : ""}
+          </p>
+        </div>
+        <Badge variant={tierBadge.variant} className="shrink-0">
+          {tierBadge.text}
+        </Badge>
+      </div>
     </div>
   );
 }

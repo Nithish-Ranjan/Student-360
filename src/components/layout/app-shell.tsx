@@ -71,22 +71,35 @@ export function AppShell({
           <Link
             key={item.href}
             href={item.href}
+            aria-current={active ? "page" : undefined}
             className={cn(
-              "group flex items-center gap-3 rounded-[var(--radius-md)] px-3 py-2.5 text-[13.5px] font-medium transition-all duration-150",
+              "group relative flex items-center gap-3 rounded-[var(--radius-md)] px-3 py-2.5 text-[13.5px] font-medium transition-all duration-180 ease-out active:scale-[0.985]",
               active
-                ? "bg-emerald text-surface-elevated shadow-xs"
+                ? "bg-emerald text-white shadow-xs"
                 : "text-ink-secondary hover:bg-canvas-subtle hover:text-ink"
             )}
           >
+            {/* Persistent active / subtle hover left accent indicator */}
+            <span
+              aria-hidden="true"
+              className={cn(
+                "absolute left-0 top-2 bottom-2 w-[3px] rounded-full transition-all duration-180",
+                active
+                  ? "bg-gold opacity-100"
+                  : "bg-sage opacity-0 group-hover:opacity-70"
+              )}
+            />
             <Icon
               className={cn(
-                "h-4.5 w-4.5 shrink-0",
-                active ? "text-surface-elevated" : "text-sage group-hover:text-emerald"
+                "h-4.5 w-4.5 shrink-0 transition-transform duration-180 ease-out",
+                active
+                  ? "text-white"
+                  : "text-sage group-hover:text-emerald group-hover:translate-x-0.5"
               )}
             />
             <span className="truncate flex-1">{item.label}</span>
             {isFuture && !active && (
-              <span className="shrink-0 rounded-full border border-border bg-surface-elevated px-1.5 py-0.5 text-[9.5px] font-semibold uppercase tracking-[0.06em] text-ink-subtle">
+              <span className="shrink-0 rounded-full border border-border bg-canvas px-1.5 py-0.5 text-[9.5px] font-semibold uppercase tracking-[0.06em] text-ink-subtle">
                 P{item.phase}
               </span>
             )}
@@ -182,7 +195,7 @@ export function AppShell({
 
       {/* Main content area */}
       <div className="flex-1 lg:pl-[272px] flex flex-col min-w-0">
-        <main className="flex-1 pt-20 pb-24 lg:pt-8 lg:pb-16 px-4 sm:px-6 lg:px-10 xl:px-12 max-w-[1280px] w-full mx-auto">
+        <main className="page-enter flex-1 pt-20 pb-24 lg:pt-8 lg:pb-16 px-4 sm:px-6 lg:px-10 xl:px-12 max-w-[1280px] w-full mx-auto">
           {children}
         </main>
       </div>
