@@ -39,7 +39,8 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input, Select, Textarea } from "@/components/ui/input";
 import { Alert, EmptyState } from "@/components/ui/alert";
-import { parseCommaList } from "@/utils/cn";
+import { AvatarFanOut } from "@/components/ui/motion";
+import { getInitials, parseCommaList } from "@/utils/cn";
 
 type ProjectsTab = "projects" | "github" | "portfolio";
 
@@ -180,6 +181,8 @@ export function ProjectsPortfolioWorkspace({
       ? initialPortfolio.section_order
       : ["about", "education", "skills", "experience", "internships", "projects", "certifications", "achievements"]
   );
+  const [draggingIdx, setDraggingIdx] = React.useState<number | null>(null);
+  const [dropTargetIdx, setDropTargetIdx] = React.useState<number | null>(null);
   const [syncingResume, setSyncingResume] = React.useState(false);
   const [ghLink, setGhLink] = React.useState(initialPortfolio?.social_links?.github ?? "");
   const [liLink, setLiLink] = React.useState(initialPortfolio?.social_links?.linkedin ?? "");
@@ -727,14 +730,19 @@ export function ProjectsPortfolioWorkspace({
               {ghConnection ? (
                 <>
                   <div className="flex items-center gap-3">
-                    {ghConnection.avatar_url && (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={ghConnection.avatar_url}
-                        alt={ghConnection.github_login}
-                        className="h-10 w-10 rounded-full border border-border"
-                      />
-                    )}
+                    <AvatarFanOut
+                      identities={[
+                        {
+                          label: profile.full_name,
+                          initials: getInitials(profile.full_name),
+                        },
+                        {
+                          label: `@${ghConnection.github_login} (GitHub)`,
+                          initials: getInitials(ghConnection.github_login),
+                          imageUrl: ghConnection.avatar_url,
+                        },
+                      ]}
+                    />
                     <div>
                       <p className="text-sm font-semibold text-ink">
                         {ghConnection.github_name || ghConnection.github_login}
@@ -993,9 +1001,40 @@ export function ProjectsPortfolioWorkspace({
                     {sectionOrder.map((key, idx) => (
                       <div
                         key={key}
-                        className="flex items-center justify-between rounded-[var(--radius-sm)] border border-border-subtle bg-canvas-subtle/50 px-3 py-1.5 text-xs"
+                        draggable
+                        data-dragging={draggingIdx === idx ? "true" : "false"}
+                        data-drop-target={dropTargetIdx === idx && draggingIdx !== idx ? "true" : "false"}
+                        onDragStart={() => setDraggingIdx(idx)}
+                        onDragOver={(e) => {
+                          e.preventDefault();
+                          if (dropTargetIdx !== idx) setDropTargetIdx(idx);
+                        }}
+                        onDragLeave={() => {
+                          if (dropTargetIdx === idx) setDropTargetIdx(null);
+                        }}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          if (draggingIdx !== null && draggingIdx !== idx) {
+                            setSectionOrder((prev) => {
+                              const next = [...prev];
+                              const [moved] = next.splice(draggingIdx, 1);
+                              next.splice(idx, 0, moved!);
+                              return next;
+                            });
+                          }
+                          setDraggingIdx(null);
+                          setDropTargetIdx(null);
+                        }}
+                        onDragEnd={() => {
+                          setDraggingIdx(null);
+                          setDropTargetIdx(null);
+                        }}
+                        className="drag-lift flex items-center justify-between rounded-[var(--radius-sm)] border border-border-subtle bg-canvas-subtle/50 px-3 py-1.5 text-xs cursor-grab active:cursor-grabbing"
                       >
-                        <span className="capitalize font-medium text-ink">{key}</span>
+                        <span className="capitalize font-medium text-ink">
+                          <span aria-hidden="true" className="mr-2 text-ink-subtle">⋮⋮</span>
+                          {key}
+                        </span>
                         <div className="flex items-center gap-1">
                           <button
                             type="button"

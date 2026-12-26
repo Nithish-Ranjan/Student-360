@@ -28,11 +28,11 @@
   --color-border-strong: #c8d1c2;    /* Soft Sage deeper */
   --color-border-subtle: #e8ede3;    /* Pale Sage */
 
-  /* Text / Ink */
+  /* Text / Ink (tuned for WCAG AA readability — no thin unreadable text) */
   --color-ink: #29352e;              /* Primary Text */
-  --color-ink-secondary: #435048;    /* Mid sage charcoal */
-  --color-ink-muted: #69746b;        /* Secondary Text */
-  --color-ink-subtle: #7f8a81;       /* Muted label text */
+  --color-ink-secondary: #3f4d44;    /* Mid sage charcoal */
+  --color-ink-muted: #58655c;        /* Secondary Text (>= 5.4:1 on ivory) */
+  --color-ink-subtle: #647067;       /* Muted label text (>= 4.6:1 on white) */
 
   /* Primary Brand (Mapped to Muted Forest Sage & Muted Sage) */
   --color-emerald: #496653;
@@ -92,6 +92,7 @@ html {
   background-color: var(--color-ivory);
   color: var(--color-ink);
   scroll-behavior: smooth;
+  overflow-x: clip;
 }
 
 body {
@@ -101,13 +102,55 @@ body {
   font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  overflow-x: hidden;
+  overflow-x: clip;
+  min-height: 100svh;
 }
 
-/* Clear, accessible keyboard focus indicator */
+/* Crisp monospace with slashed zeros for IDs, DOIs, slugs & timestamps */
+code,
+pre,
+kbd,
+.font-mono-code {
+  font-variant-numeric: tabular-nums slashed-zero;
+}
+
+.tabular-nums-clean {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Clear, accessible keyboard focus indicator (never removed) */
 :focus-visible {
   outline: 2px solid var(--color-forest-sage);
   outline-offset: 2px;
+  box-shadow: 0 0 0 4px rgba(73, 102, 83, 0.14);
+}
+
+/* Subtle eased multi-stop ivory -> pale-sage gradient (used sparingly) */
+.surface-eased-gradient {
+  background: linear-gradient(
+    180deg,
+    #f7f5ed 0%,
+    #f4f4ec 32%,
+    #eff2e9 68%,
+    #e8ede3 100%
+  );
+}
+
+/* Hanging quotation marks for genuine quotes (never fabricated testimonials) */
+.hanging-quote {
+  position: relative;
+  text-indent: -0.45em;
+  padding-left: 0.45em;
+}
+.hanging-quote::before {
+  content: "\201C";
+  color: var(--color-muted-gold);
+  margin-right: 0.08em;
+}
+.hanging-quote::after {
+  content: "\201D";
+  color: var(--color-muted-gold);
+  margin-left: 0.04em;
 }
 
 /* Calm Pale Sage scrollbar */
@@ -256,12 +299,12 @@ body {
   transform-origin: center;
 }
 
-/* Interactive card polish */
+/* Interactive card polish (GPU-friendly transform/opacity + sage-tinted shadow) */
 .card-interactive {
   transition:
-    border-color 180ms ease,
-    box-shadow 180ms ease,
-    transform 180ms ease;
+    border-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @media (hover: hover) {
@@ -276,6 +319,123 @@ body {
   transform: translateY(0) scale(0.995);
 }
 
+/* Coordinated group fade entrance (calm, cohesive stagger) */
+.stagger-group > * {
+  animation: page-fade-slide 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.stagger-group > *:nth-child(2) { animation-delay: 40ms; }
+.stagger-group > *:nth-child(3) { animation-delay: 80ms; }
+.stagger-group > *:nth-child(4) { animation-delay: 120ms; }
+.stagger-group > *:nth-child(5) { animation-delay: 160ms; }
+
+/* Drag lift elevation & drop-target feedback */
+.drag-lift {
+  transition:
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 180ms ease;
+}
+.drag-lift[data-dragging="true"] {
+  transform: scale(1.015) translateY(-2px);
+  box-shadow: var(--shadow-md);
+  border-color: var(--color-forest-sage);
+  opacity: 0.94;
+}
+.drag-lift[data-drop-target="true"] {
+  border-color: var(--color-muted-gold);
+  background-color: var(--color-gold-soft);
+}
+
+/* Checkmark SVG draw (runs only after backend confirmation) */
+@keyframes checkmark-stroke {
+  from {
+    stroke-dashoffset: 28;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+.checkmark-draw path {
+  stroke-dasharray: 28;
+  stroke-dashoffset: 0;
+  animation: checkmark-stroke 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Toast stack entrance */
+@keyframes toast-enter {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+.toast-enter {
+  animation: toast-enter 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Smooth delete collapse (runs strictly after server confirmation) */
+.collapse-item {
+  display: grid;
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transition:
+    grid-template-rows 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 200ms ease,
+    margin 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.collapse-item[data-collapsing="true"] {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  margin-top: 0 !important;
+  margin-bottom: 0 !important;
+  pointer-events: none;
+}
+.collapse-item > .collapse-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+/* Avatar fan-out polish (real profile identities only) */
+.avatar-fan {
+  display: inline-flex;
+  align-items: center;
+}
+.avatar-fan > * {
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 200ms ease;
+}
+.avatar-fan > * + * {
+  margin-left: -0.5rem;
+}
+@media (hover: hover) {
+  .avatar-fan:hover > * + * {
+    transform: translateX(0.35rem);
+  }
+  .avatar-fan:hover > *:first-child {
+    transform: translateX(-0.15rem);
+  }
+}
+
+/* Carousel depth shelf (desktop arrows + mobile scroll-snap) */
+.depth-carousel {
+  display: flex;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  gap: 1rem;
+  padding-bottom: 0.25rem;
+}
+.depth-carousel::-webkit-scrollbar {
+  display: none;
+}
+.depth-carousel > * {
+  scroll-snap-align: start;
+  flex-shrink: 0;
+}
+
 /* Respect reduced motion globally */
 @media (prefers-reduced-motion: reduce) {
   .page-enter,
@@ -285,12 +445,18 @@ body {
   .jarvis-ring-pulse,
   .jarvis-ring-wake,
   .jarvis-ring-orbit,
-  .jarvis-eq-bar {
+  .jarvis-eq-bar,
+  .stagger-group > *,
+  .checkmark-draw path,
+  .toast-enter {
     animation: none !important;
   }
   .card-interactive,
   .card-interactive:hover,
-  .card-interactive:active {
+  .card-interactive:active,
+  .drag-lift,
+  .collapse-item,
+  .avatar-fan > * {
     transition: none !important;
     transform: none !important;
   }

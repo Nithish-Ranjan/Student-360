@@ -30,6 +30,13 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input, Select, Textarea } from "@/components/ui/input";
 import { Alert, EmptyState } from "@/components/ui/alert";
+import {
+  CheckmarkDraw,
+  CollapsibleDeleteItem,
+  SwipeActionRow,
+} from "@/components/ui/motion";
+import { useToast } from "@/components/ui/toast";
+import { formatDeadlineUrgency } from "@/utils/deadline";
 import { formatShortDate } from "@/utils/cn";
 
 type ProductivityTab = "tasks" | "deadlines" | "schedule" | "focus";
@@ -55,6 +62,8 @@ export function ProductivityWorkspace({
   autoStartFocus?: boolean;
   migrationWarning: string | null;
 }) {
+  const toast = useToast();
+  const [collapsingTaskIds, setCollapsingTaskIds] = React.useState<Set<string>>(new Set());
   const startTab: ProductivityTab =
     initialTab === "deadlines" || initialTab === "schedule" || initialTab === "focus"
       ? initialTab
@@ -232,6 +241,7 @@ export function ProductivityWorkspace({
       }
       setTaskModal(false);
       setNotice({ variant: "success", text: `Task "${json.task.title}" saved and verified.` });
+      toast.push({ variant: "success", title: "Task saved", description: json.task.title });
     } finally {
       setBusy(false);
     }
@@ -251,13 +261,27 @@ export function ProductivityWorkspace({
 
   async function handleDeleteTask() {
     if (!deleteTaskTarget) return;
+    const targetId = deleteTaskTarget.id;
+    const targetTitle = deleteTaskTarget.title;
     setBusy(true);
     try {
-      const res = await fetch(`/api/tasks/${deleteTaskTarget.id}`, { method: "DELETE" });
-      if (res.ok) {
-        setTasks((prev) => prev.filter((x) => x.id !== deleteTaskTarget.id));
-        setDeleteTaskTarget(null);
+      const res = await fetch(`/api/tasks/${targetId}`, { method: "DELETE" });
+      if (!res.ok) {
+        toast.push({ variant: "error", title: "Delete failed", description: `Could not remove "${targetTitle}".` });
+        return;
       }
+      setDeleteTaskTarget(null);
+      // Animate collapse STRICTLY after server confirms deletion
+      setCollapsingTaskIds((prev) => new Set(prev).add(targetId));
+      window.setTimeout(() => {
+        setTasks((prev) => prev.filter((x) => x.id !== targetId));
+        setCollapsingTaskIds((prev) => {
+          const next = new Set(prev);
+          next.delete(targetId);
+          return next;
+        });
+      }, 260);
+      toast.push({ variant: "success", title: "Task deleted", description: targetTitle });
     } finally {
       setBusy(false);
     }
@@ -452,73 +476,86 @@ export function ProductivityWorkspace({
           ) : (
             <div className="space-y-2.5">
               {filteredTasks.map((t) => {
-                const isOverdue = t.status !== "completed" && Boolean(t.due_date && t.due_date < todayIso);
+                const urgency = t.status !== "completed" ? formatDeadlineUrgency(t.due_date) : null;
+                const isOverdue = urgency?.tone === "danger";
+                const isCollapsing = collapsingTaskIds.has(t.id);
                 const priorityVariant =
                   t.priority === "high" ? "danger" : t.priority === "low" ? "neutral" : "gold";
                 return (
-                  <Card key={t.id} className={isOverdue ? "border-danger-border" : undefined}>
-                    <CardContent className="p-4 flex flex-wrap items-start justify-between gap-3">
-                      <div className="flex items-start gap-3 min-w-0 flex-1">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void handleStatusChange(
-                              t,
-                              t.status === "completed" ? "pending" : "completed"
-                            )
+                  <CollapsibleDeleteItem key={t.id} collapsing={isCollapsing}>
+                    <Card className={isOverdue ? "border-danger-border" : undefined}>
+                      <CardContent className="p-4">
+                        <SwipeActionRow
+                          actions={
+                            <>
+                              <select
+                                value={t.status}
+                                onChange={(e) => void handleStatusChange(t, e.target.value as TaskStatus)}
+                                aria-label={`Status for ${t.title}`}
+                                className="h-8 rounded-[var(--radius-sm)] border border-border bg-surface-elevated px-2 text-xs text-ink"
+                              >
+                                <option value="pending">Pending</option>
+                                <option value="in_progress">In Progress</option>
+                                <option value="completed">Completed</option>
+                              </select>
+                              <Button variant="outline" size="sm" onClick={() => openEditTask(t)}>Edit</Button>
+                              <button
+                                type="button"
+                                onClick={() => setDeleteTaskTarget(t)}
+                                className="p-1.5 text-ink-subtle hover:text-danger cursor-pointer"
+                                aria-label={`Delete ${t.title}`}
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </button>
+                            </>
                           }
-                          className="mt-0.5 cursor-pointer"
-                          aria-label={`Toggle ${t.title} completed`}
                         >
-                          <CheckCircle2
-                            className={`h-5 w-5 ${
-                              t.status === "completed" ? "text-success" : "text-border-strong hover:text-emerald"
-                            }`}
-                          />
-                        </button>
-                        <div className="min-w-0 space-y-1">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <p className={`text-sm font-semibold ${t.status === "completed" ? "line-through text-ink-muted" : "text-ink"}`}>
-                              {t.title}
-                            </p>
-                            <Badge variant={priorityVariant} className="capitalize">
-                              {t.priority ?? "medium"}
-                            </Badge>
-                            {t.category && <Badge variant="neutral">{t.category}</Badge>}
-                            {t.is_deadline && <Badge variant="warning">Deadline</Badge>}
-                            {isOverdue && <Badge variant="danger">Overdue</Badge>}
+                          <div className="flex items-start gap-3 min-w-0 flex-1">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void handleStatusChange(
+                                  t,
+                                  t.status === "completed" ? "pending" : "completed"
+                                )
+                              }
+                              className="mt-0.5 cursor-pointer shrink-0"
+                              aria-label={`Toggle ${t.title} completed`}
+                            >
+                              {t.status === "completed" ? (
+                                <CheckmarkDraw size={20} />
+                              ) : (
+                                <CheckCircle2 className="h-5 w-5 text-border-strong hover:text-emerald transition-colors" />
+                              )}
+                            </button>
+                            <div className="min-w-0 space-y-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <p className={`text-sm font-semibold ${t.status === "completed" ? "line-through text-ink-muted" : "text-ink"}`}>
+                                  {t.title}
+                                </p>
+                                <Badge variant={priorityVariant} className="capitalize">
+                                  {t.priority ?? "medium"}
+                                </Badge>
+                                {t.category && <Badge variant="neutral">{t.category}</Badge>}
+                                {t.is_deadline && <Badge variant="warning">Deadline</Badge>}
+                                {urgency && urgency.tone !== "neutral" && (
+                                  <Badge variant={urgency.tone === "danger" ? "danger" : "warning"}>
+                                    {urgency.text}
+                                  </Badge>
+                                )}
+                              </div>
+                              {t.description && (
+                                <p className="text-xs text-ink-secondary">{t.description}</p>
+                              )}
+                              <p className="text-xs text-ink-muted">
+                                {urgency ? urgency.text : t.due_date ? `Due ${t.due_date}` : "No due date"} · Added {formatShortDate(t.created_at)}
+                              </p>
+                            </div>
                           </div>
-                          {t.description && (
-                            <p className="text-xs text-ink-secondary">{t.description}</p>
-                          )}
-                          <p className="text-xs text-ink-muted">
-                            {t.due_date ? `Due ${t.due_date}` : "No due date"} · Added {formatShortDate(t.created_at)}
-                          </p>
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <select
-                          value={t.status}
-                          onChange={(e) => void handleStatusChange(t, e.target.value as TaskStatus)}
-                          aria-label={`Status for ${t.title}`}
-                          className="h-8 rounded-[var(--radius-sm)] border border-border bg-surface-elevated px-2 text-xs text-ink"
-                        >
-                          <option value="pending">Pending</option>
-                          <option value="in_progress">In Progress</option>
-                          <option value="completed">Completed</option>
-                        </select>
-                        <Button variant="outline" size="sm" onClick={() => openEditTask(t)}>Edit</Button>
-                        <button
-                          type="button"
-                          onClick={() => setDeleteTaskTarget(t)}
-                          className="p-1.5 text-ink-subtle hover:text-danger cursor-pointer"
-                          aria-label={`Delete ${t.title}`}
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
-                      </div>
-                    </CardContent>
-                  </Card>
+                        </SwipeActionRow>
+                      </CardContent>
+                    </Card>
+                  </CollapsibleDeleteItem>
                 );
               })}
             </div>

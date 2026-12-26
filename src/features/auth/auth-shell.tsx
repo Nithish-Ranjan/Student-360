@@ -13,7 +13,7 @@ export function AuthShell({
   footer?: React.ReactNode;
 }) {
   return (
-    <div className="min-h-screen w-full grid grid-cols-1 lg:grid-cols-12 bg-canvas">
+    <div className="min-h-[100svh] w-full grid grid-cols-1 lg:grid-cols-12 bg-canvas overflow-x-clip">
       {/* Left panel: clean, distraction-free authentication form */}
       <main className="lg:col-span-6 xl:col-span-5 flex flex-col justify-between px-6 py-8 sm:px-10 md:px-14 lg:px-12 xl:px-16">
         <header className="flex items-center justify-between">

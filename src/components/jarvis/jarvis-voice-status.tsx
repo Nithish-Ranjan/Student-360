@@ -3,6 +3,7 @@
 import * as React from "react";
 import { useJarvis } from "@/components/jarvis/jarvis-provider";
 import { Badge } from "@/components/ui/card";
+import { TextDecode } from "@/components/ui/motion";
 
 export function JarvisVoiceStatus() {
   const { selectedVoice, isWakeEngineActive, wakeWordMode } = useJarvis();
@@ -41,7 +42,7 @@ export function JarvisVoiceStatus() {
         <div>
           <p className="font-medium text-ink">JARVIS voice synthesis</p>
           <p className="text-xs text-ink-muted">
-            Locked consistently to: {label}
+            Locked consistently to: <TextDecode text={label} />
             {selectedVoice.tier === "fallback"
               ? " (no confirmed male British/Indian voice available in this browser)"
               : ""}

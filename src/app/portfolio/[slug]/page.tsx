@@ -508,7 +508,7 @@ export default async function PublicPortfolioPage({
   };
 
   return (
-    <div className={`min-h-screen ${surfaceBg} text-ink`}>
+    <div className={`min-h-[100svh] ${surfaceBg} text-ink overflow-x-clip`}>
       <div className="mx-auto max-w-5xl px-5 sm:px-8 py-10 sm:py-16 page-enter">
         {/* Top bar */}
         <div className="flex flex-wrap items-center justify-between gap-4 pb-10">

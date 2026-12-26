@@ -300,7 +300,7 @@ export function ResearchWorkspace({
                             Open-Access PDF <ExternalLink className="h-3.5 w-3.5" />
                           </a>
                         )}
-                        {p.doi && <span className="text-ink-muted">DOI: {p.doi}</span>}
+                        {p.doi && <span className="font-mono-code text-ink-muted">DOI: {p.doi}</span>}
                       </div>
                     </CardContent>
                   </Card>

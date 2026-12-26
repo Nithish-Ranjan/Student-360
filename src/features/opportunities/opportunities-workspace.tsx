@@ -29,6 +29,7 @@ import { Button } from "@/components/ui/button";
 import { Input, Select, Textarea } from "@/components/ui/input";
 import { Alert, EmptyState } from "@/components/ui/alert";
 import { getRecordProvenanceDisplay } from "@/lib/phase3/provenance";
+import { formatDeadlineUrgency } from "@/utils/deadline";
 import { parseCommaList } from "@/utils/cn";
 
 const TYPE_LABELS: Record<OpportunityType, string> = {
@@ -313,7 +314,9 @@ export function OpportunitiesWorkspace({
                         </p>
                       )}
                       <div className="flex flex-wrap gap-x-4 text-[11px] text-ink-muted">
-                        <span>Deadline: {op.deadline_date ?? "Check official site"}</span>
+                        <span>
+                          Deadline: {formatDeadlineUrgency(op.deadline_date)?.text ?? (op.deadline_date ?? "Check official site")}
+                        </span>
                         <span>Source: {op.source_name}</span>
                         <span>
                           {op.user_id || !op.last_verified_at

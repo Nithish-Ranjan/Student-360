@@ -31,6 +31,7 @@ import { Button } from "@/components/ui/button";
 import { Input, Select, Textarea } from "@/components/ui/input";
 import { Alert, EmptyState } from "@/components/ui/alert";
 import { getRecordProvenanceDisplay } from "@/lib/phase3/provenance";
+import { formatDeadlineUrgency } from "@/utils/deadline";
 
 const CATEGORY_LABELS: Record<ScholarshipCategory, string> = {
   central_govt: "Central Govt",
@@ -424,7 +425,12 @@ export function ScholarshipsWorkspace({
                           ))}
                         </div>
                         <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-ink-muted">
-                          <span>Deadline: <strong>{formatDateLabel(s.deadline_date)}</strong></span>
+                          <span>
+                            Deadline:{" "}
+                            <strong>
+                              {formatDeadlineUrgency(s.deadline_date)?.text ?? formatDateLabel(s.deadline_date)}
+                            </strong>
+                          </span>
                           <span>Source: {s.source_name}</span>
                           <span>
                             {s.user_id || !s.last_verified_at

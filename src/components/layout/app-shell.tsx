@@ -142,7 +142,7 @@ export function AppShell({
   );
 
   return (
-    <div className="min-h-screen bg-canvas flex">
+    <div className="min-h-[100svh] bg-canvas flex overflow-x-clip">
       {/* Desktop persistent sidebar */}
       <aside className="hidden lg:flex lg:w-[272px] lg:shrink-0 lg:flex-col lg:fixed lg:inset-y-0 lg:left-0 bg-surface border-r border-border z-20">
         <div className="flex h-[72px] items-center px-5 border-b border-border-subtle">

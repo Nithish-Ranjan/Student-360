@@ -13,6 +13,9 @@ import { createClient } from "@/lib/supabase/server";
 import { AppShell } from "@/components/layout/app-shell";
 import { computeProfileCompletion } from "@/features/profile/completion";
 import { JarvisAccessCard } from "@/features/dashboard/jarvis-access-card";
+import { DashboardStatsStrip } from "@/features/dashboard/dashboard-stats-strip";
+import { DepthCarousel, TextDecode } from "@/components/ui/motion";
+import { formatDeadlineUrgency } from "@/utils/deadline";
 import {
   Badge,
   Card,
@@ -36,31 +39,50 @@ export default async function DashboardPage() {
   const firstName = profile.full_name?.trim().split(/\s+/)[0] || "Student";
 
   const supabase = await createClient();
-  const { data: taskRows } = await supabase
-    .from("tasks")
-    .select("*")
-    .eq("user_id", userId)
-    .order("due_date", { ascending: true, nullsFirst: false })
-    .order("created_at", { ascending: false })
-    .limit(8);
+  const [taskRes, schAppsRes, oppAppsRes, learningProgRes] = await Promise.all([
+    supabase
+      .from("tasks")
+      .select("*")
+      .eq("user_id", userId)
+      .order("due_date", { ascending: true, nullsFirst: false })
+      .order("created_at", { ascending: false })
+      .limit(8),
+    supabase
+      .from("scholarship_applications")
+      .select("id", { count: "exact", head: true })
+      .eq("user_id", userId),
+    supabase
+      .from("opportunity_applications")
+      .select("id", { count: "exact", head: true })
+      .eq("user_id", userId),
+    supabase
+      .from("learning_progress")
+      .select("status")
+      .eq("user_id", userId),
+  ]);
 
-  const tasks = (taskRows ?? []) as StudentTask[];
-  const todayIso = new Date().toISOString().slice(0, 10);
+  const tasks = (taskRes.data ?? []) as StudentTask[];
+  const openTasksCount = tasks.filter((t) => t.status !== "completed").length;
   const upcomingDeadlines = tasks.filter(
     (t) => t.status !== "completed" && Boolean(t.due_date)
   );
+  const trackedApplications =
+    (schAppsRes.error ? 0 : schAppsRes.count ?? 0) +
+    (oppAppsRes.error ? 0 : oppAppsRes.count ?? 0);
+  const learningRows = learningProgRes.error ? [] : (learningProgRes.data ?? []);
+  const learningCompleted = learningRows.filter((r) => r.status === "completed").length;
 
   return (
     <AppShell userName={profile.full_name} userEmail={userEmail}>
       <div className="space-y-6">
-        {/* Greeting header */}
-        <section className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-2 border-b border-border-subtle">
+        {/* Greeting header (subtle eased ivory -> pale-sage gradient, fewer alignment lines) */}
+        <section className="surface-eased-gradient rounded-[var(--radius-xl)] px-6 py-6 sm:px-7 flex flex-col sm:flex-row sm:items-end justify-between gap-4 border border-border-subtle">
           <div>
             <p className="text-xs font-semibold uppercase tracking-[0.14em] text-gold-hover">
-              Personal Workspace · Phase 2
+              Personal Workspace · STUDENT 360
             </p>
             <h1 className="mt-1.5 font-display text-[30px] sm:text-[34px] font-medium text-ink tracking-[-0.025em] leading-tight">
-              {getTimeGreeting()}, {firstName}
+              <TextDecode text={`${getTimeGreeting()}, ${firstName}`} durationMs={360} />
             </h1>
             <p className="mt-1 text-[14.5px] text-ink-muted">
               {profile.college_name
@@ -68,7 +90,7 @@ export default async function DashboardPage() {
                 : "Complete your student profile to anchor your academic and career ecosystem."}
             </p>
           </div>
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
             {!profile.onboarding_completed && (
               <Link href="/onboarding">
                 <Button variant="primary" size="sm">
@@ -85,6 +107,33 @@ export default async function DashboardPage() {
             </Link>
           </div>
         </section>
+
+        {/* Real database-backed metrics with smooth Number Odometer */}
+        <DashboardStatsStrip
+          stats={[
+            {
+              label: "Profile Readiness",
+              value: completion.percentage,
+              suffix: "%",
+              hint: `${completion.completedCount}/${completion.totalCount} core fields saved`,
+            },
+            {
+              label: "Open Tasks",
+              value: openTasksCount,
+              hint: `${upcomingDeadlines.length} with active due dates`,
+            },
+            {
+              label: "Tracked Apps",
+              value: trackedApplications,
+              hint: "Scholarships & opportunities",
+            },
+            {
+              label: "Learning Done",
+              value: learningCompleted,
+              hint: `${learningRows.length} total plan items`,
+            },
+          ]}
+        />
 
         {/* Primary Grid */}
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
@@ -266,26 +315,42 @@ export default async function DashboardPage() {
               </CardHeader>
               <CardContent>
                 {tasks.length > 0 ? (
-                  <ul className="divide-y divide-border-subtle">
+                  <ul className="space-y-2.5">
                     {tasks.slice(0, 5).map((task) => {
-                      const overdue =
-                        task.status !== "completed" &&
-                        Boolean(task.due_date && task.due_date < todayIso);
+                      const urgency =
+                        task.status !== "completed"
+                          ? formatDeadlineUrgency(task.due_date)
+                          : null;
                       return (
-                        <li key={task.id} className="py-2.5 flex items-start justify-between gap-3">
+                        <li
+                          key={task.id}
+                          className="rounded-[var(--radius-md)] bg-canvas-subtle/45 px-3.5 py-2.5 flex items-start justify-between gap-3"
+                        >
                           <div className="min-w-0">
                             <p className="text-sm font-medium text-ink truncate">
                               {task.title}
                             </p>
                             <p className="text-xs text-ink-muted">
-                              {task.due_date ? `Due ${task.due_date}` : `Added ${formatShortDate(task.created_at)}`}
+                              {urgency
+                                ? urgency.text
+                                : task.due_date
+                                ? `Due ${task.due_date}`
+                                : `Added ${formatShortDate(task.created_at)}`}
                             </p>
                           </div>
                           <Badge
-                            variant={overdue ? "danger" : "neutral"}
+                            variant={
+                              urgency?.tone === "danger"
+                                ? "danger"
+                                : urgency?.tone === "warning"
+                                ? "warning"
+                                : "neutral"
+                            }
                             className="capitalize shrink-0"
                           >
-                            {overdue ? "Overdue" : task.status.replaceAll("_", " ")}
+                            {urgency?.tone === "danger"
+                              ? "Overdue"
+                              : task.status.replaceAll("_", " ")}
                           </Badge>
                         </li>
                       );
@@ -310,60 +375,39 @@ export default async function DashboardPage() {
           </div>
         </div>
 
-        {/* Quick navigation strip — Phase 2 workspaces */}
-        <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <Link href="/modules/resume-career" className="group">
-            <Card className="card-interactive h-full">
-              <CardContent className="p-5 flex items-center justify-between gap-3">
-                <div className="space-y-1">
-                  <p className="text-sm font-semibold text-ink">Resume &amp; Career</p>
-                  <p className="text-xs text-ink-muted">
-                    Builder, AI review, JD matcher &amp; skill gaps
-                  </p>
-                </div>
-                <ArrowRight className="h-4 w-4 text-ink-subtle group-hover:text-emerald transition-colors shrink-0" />
-              </CardContent>
-            </Card>
-          </Link>
-          <Link href="/modules/learning" className="group">
-            <Card className="card-interactive h-full">
-              <CardContent className="p-5 flex items-center justify-between gap-3">
-                <div className="space-y-1">
-                  <p className="text-sm font-semibold text-ink">Learning Hub</p>
-                  <p className="text-xs text-ink-muted">
-                    Roadmaps, progress &amp; verified resources
-                  </p>
-                </div>
-                <ArrowRight className="h-4 w-4 text-ink-subtle group-hover:text-emerald transition-colors shrink-0" />
-              </CardContent>
-            </Card>
-          </Link>
-          <Link href="/modules/projects" className="group">
-            <Card className="card-interactive h-full">
-              <CardContent className="p-5 flex items-center justify-between gap-3">
-                <div className="space-y-1">
-                  <p className="text-sm font-semibold text-ink">Projects &amp; Portfolio</p>
-                  <p className="text-xs text-ink-muted">
-                    GitHub OAuth &amp; public portfolio
-                  </p>
-                </div>
-                <ArrowRight className="h-4 w-4 text-ink-subtle group-hover:text-emerald transition-colors shrink-0" />
-              </CardContent>
-            </Card>
-          </Link>
-          <Link href="/modules/productivity" className="group">
-            <Card className="card-interactive h-full">
-              <CardContent className="p-5 flex items-center justify-between gap-3">
-                <div className="space-y-1">
-                  <p className="text-sm font-semibold text-ink">Productivity</p>
-                  <p className="text-xs text-ink-muted">
-                    Tasks, deadlines, schedule &amp; focus timer
-                  </p>
-                </div>
-                <ArrowRight className="h-4 w-4 text-ink-subtle group-hover:text-emerald transition-colors shrink-0" />
-              </CardContent>
-            </Card>
-          </Link>
+        {/* Quick navigation carousel — desktop arrows + mobile scroll-snap */}
+        <section className="space-y-1">
+          <p className="text-xs font-semibold uppercase tracking-[0.12em] text-ink-subtle">
+            Explore Workspaces
+          </p>
+          <DepthCarousel label="Student 360 workspaces">
+            {[
+              { href: "/modules/resume-career", title: "Resume & Career", desc: "Builder, AI review, JD matcher & skill gaps" },
+              { href: "/modules/learning", title: "Learning Hub", desc: "Roadmaps, progress & verified resources" },
+              { href: "/modules/projects", title: "Projects & Portfolio", desc: "GitHub OAuth & public portfolio" },
+              { href: "/modules/productivity", title: "Productivity", desc: "Tasks, deadlines, schedule & focus timer" },
+              { href: "/modules/scholarships", title: "Scholarships", desc: "Official portals & eligibility tracker" },
+              { href: "/modules/opportunities", title: "Opportunities", desc: "Internships, hackathons & skill overlap" },
+              { href: "/modules/research", title: "Research", desc: "OpenAlex, Crossref & arXiv discovery" },
+              { href: "/modules/higher-education", title: "Higher Education", desc: "Verified final-year PG planning" },
+            ].map((item) => (
+              <Link
+                key={item.href}
+                href={item.href}
+                className="group w-[250px] sm:w-[270px]"
+              >
+                <Card className="card-interactive h-full">
+                  <CardContent className="p-5 flex items-center justify-between gap-3">
+                    <div className="space-y-1 min-w-0">
+                      <p className="text-sm font-semibold text-ink truncate">{item.title}</p>
+                      <p className="text-xs text-ink-muted line-clamp-2">{item.desc}</p>
+                    </div>
+                    <ArrowRight className="h-4 w-4 text-ink-subtle group-hover:text-emerald group-hover:translate-x-0.5 transition-all shrink-0" />
+                  </CardContent>
+                </Card>
+              </Link>
+            ))}
+          </DepthCarousel>
         </section>
       </div>
     </AppShell>
