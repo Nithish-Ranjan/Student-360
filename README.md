@@ -52,6 +52,7 @@ Intelligent, voice-first student development ecosystem built with **Next.js App 
    7. `supabase/migrations/0007_phase3_opportunities_higher_ed.sql` (Scholarships, Opportunities, Research & Innovation, and final-year RLS-gated Higher Education)
    8. `supabase/migrations/0008_phase3_final_review_corrections.sql` (Academic verification trigger & `is_final_year_student` verification check, `record_kind`/`verification_status` provenance, evergreen portal URLs)
    9. `supabase/migrations/0009_phase3_verification_hardening.sql` (Privacy-safe `is_final_year_student` blocking cross-user UUID queries, `academic_verification_reference`, immutable `academic_verification_audit_log`, auto-revoke audit logging)
+   10. `supabase/migrations/0010_project_publication_workflow.sql` (Project publication lifecycle `draft`→`published`, default `show_in_portfolio = false`, RPC enforcement, research sharing attribution)
    - Optional SQL security test suite (rolls back cleanly): `supabase/tests/0009_verification_security_checks.sql`
 3. Add `http://localhost:3000/auth/callback` (and your production Vercel URL) under **Supabase Auth → URL Configuration → Redirect URLs**.
 4. *(Optional, for GitHub OAuth)* Create a GitHub OAuth App with callback URL `http://localhost:3000/api/github/callback` and set `SUPABASE_SERVICE_ROLE_KEY`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, and `GITHUB_TOKEN_ENCRYPTION_KEY` in `.env.local`.

@@ -681,7 +681,8 @@ export const JARVIS_ACTION_REGISTRY: Record<JarvisActionName, RegisteredJarvisAc
           category: p.category ?? "Web Application",
           tech_stack: p.tech_stack ?? [],
           status: "in_progress",
-          show_in_portfolio: true,
+          publication_status: "draft",
+          show_in_portfolio: false,
         })
         .select("id, title")
         .single();

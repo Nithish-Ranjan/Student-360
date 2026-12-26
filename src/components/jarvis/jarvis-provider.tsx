@@ -952,26 +952,48 @@ export function JarvisProvider({ children }: { children: React.ReactNode }) {
     }
   }, [mode, scheduleWakeResume, stopRecognition, supportsSpeechRecognition]);
 
-  const value: JarvisContextValue = {
-    state,
-    mode,
-    statusNote,
-    isMicActive,
-    isWakeEngineActive,
-    supportsSpeechRecognition,
-    wakeWordMode: supportsSpeechRecognition && isWakeEngineActive ? "browser_speech_wake" : "tap_to_speak",
-    pendingAction,
-    selectedVoice: {
-      name: selectedVoiceInfo.name,
-      lang: selectedVoiceInfo.lang,
-      tier: selectedVoiceInfo.tier,
-      isConfirmedMale: selectedVoiceInfo.isConfirmedMale,
-    },
-    activate,
-    confirmPending,
-    cancelPending,
-    disable,
-  };
+  const value = React.useMemo<JarvisContextValue>(
+    () => ({
+      state,
+      mode,
+      statusNote,
+      isMicActive,
+      isWakeEngineActive,
+      supportsSpeechRecognition,
+      wakeWordMode:
+        supportsSpeechRecognition && isWakeEngineActive
+          ? "browser_speech_wake"
+          : "tap_to_speak",
+      pendingAction,
+      selectedVoice: {
+        name: selectedVoiceInfo.name,
+        lang: selectedVoiceInfo.lang,
+        tier: selectedVoiceInfo.tier,
+        isConfirmedMale: selectedVoiceInfo.isConfirmedMale,
+      },
+      activate,
+      confirmPending,
+      cancelPending,
+      disable,
+    }),
+    [
+      state,
+      mode,
+      statusNote,
+      isMicActive,
+      isWakeEngineActive,
+      supportsSpeechRecognition,
+      pendingAction,
+      selectedVoiceInfo.name,
+      selectedVoiceInfo.lang,
+      selectedVoiceInfo.tier,
+      selectedVoiceInfo.isConfirmedMale,
+      activate,
+      confirmPending,
+      cancelPending,
+      disable,
+    ]
+  );
 
   return (
     <JarvisContext.Provider value={value}>

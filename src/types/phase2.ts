@@ -230,6 +230,12 @@ export interface LearningGoal {
 
 // Projects, GitHub & Portfolio
 export type ProjectStatus = "planned" | "in_progress" | "completed" | "archived";
+export type ProjectPublicationStatus =
+  | "draft"
+  | "needs_review"
+  | "ready_to_publish"
+  | "published"
+  | "unpublished";
 
 export interface ProjectAttachment {
   path: string;
@@ -260,6 +266,10 @@ export interface StudentProject {
   attachments: ProjectAttachment[];
   is_featured: boolean;
   show_in_portfolio: boolean;
+  publication_status?: ProjectPublicationStatus;
+  last_reviewed_at?: string | null;
+  published_at?: string | null;
+  review_summary?: Record<string, unknown> | null;
   created_at: string;
   updated_at: string;
 }

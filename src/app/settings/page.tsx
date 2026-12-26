@@ -137,17 +137,19 @@ export default async function SettingsPage() {
               <div>
                 <CardTitle>Connected accounts</CardTitle>
                 <CardDescription>
-                  Placeholder for future integrations (Google Scholar, GitHub, LinkedIn).
+                  Manage external OAuth integrations with explicit opt-in consent.
                 </CardDescription>
               </div>
             </div>
-            <Badge variant="gold">Planned</Badge>
+            <Badge variant="emerald">Available</Badge>
           </CardHeader>
-          <CardContent>
+          <CardContent className="flex flex-wrap items-center justify-between gap-3">
             <p className="text-sm text-ink-muted">
-              No external accounts are connected in Phase 1. Integrations will be
-              introduced cleanly in subsequent phases with explicit opt-in consent.
+              Connect GitHub securely inside Projects &amp; Portfolio (read-only profile &amp; repository selection).
             </p>
+            <Link href="/modules/projects?tab=github" className="text-sm font-semibold text-emerald hover:underline">
+              Open GitHub Integration
+            </Link>
           </CardContent>
         </Card>
 

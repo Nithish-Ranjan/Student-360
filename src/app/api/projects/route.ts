@@ -69,11 +69,15 @@ export async function POST(request: Request) {
       );
     }
 
+    // ALWAYS save newly created projects as DRAFT & hidden from public portfolio by default.
+    // Publication requires explicit review & confirmation via /api/projects/[id]/publish.
     const { data, error } = await supabase
       .from("student_projects")
       .insert({
         user_id: user.id,
         ...parsed.data,
+        show_in_portfolio: false,
+        publication_status: "draft",
         attachments: [],
       })
       .select("*")

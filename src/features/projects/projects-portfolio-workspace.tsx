@@ -189,6 +189,24 @@ export function ProjectsPortfolioWorkspace({
   const [webLink, setWebLink] = React.useState(initialPortfolio?.social_links?.website ?? "");
   const [savingPf, setSavingPf] = React.useState(false);
 
+  // Project Review & Publication Workflow state
+  const [reviewingId, setReviewingId] = React.useState<string | null>(null);
+  const [reviewAiConsent, setReviewAiConsent] = React.useState(false);
+  const [reviewModalProj, setReviewModalProj] = React.useState<StudentProject | null>(null);
+  const [reviewResult, setReviewResult] = React.useState<{
+    status: string;
+    score: number;
+    completed: string[];
+    missing: string[];
+    invalidLinks: string[];
+    suggestions: string[];
+    linkChecks?: { label: string; url: string; status: string }[];
+    aiSuggestions?: string[];
+    aiNote?: string | null;
+  } | null>(null);
+  const [publishing, setPublishing] = React.useState(false);
+  const [confirmPortfolioPublish, setConfirmPortfolioPublish] = React.useState(false);
+
   function openNewProject() {
     setEditingId(null);
     setPTitle("");
@@ -203,7 +221,7 @@ export function ProjectsPortfolioWorkspace({
     setPOutcomes("");
     setPRepo("");
     setPLive("");
-    setPShowPortfolio(true);
+    setPShowPortfolio(false); // Always DRAFT by default!
     setPFeatured(false);
     setModalOpen(true);
   }
@@ -245,7 +263,7 @@ export function ProjectsPortfolioWorkspace({
         outcomes: pOutcomes,
         repo_url: pRepo || null,
         live_url: pLive || null,
-        show_in_portfolio: pShowPortfolio,
+        show_in_portfolio: editingId ? pShowPortfolio : false,
         is_featured: pFeatured,
       };
       const url = editingId ? `/api/projects/${editingId}` : "/api/projects";
@@ -407,13 +425,16 @@ export function ProjectsPortfolioWorkspace({
         live_url: repo.homepage,
         github_repo_full_name: repo.full_name,
         ai_summary: repo.ai_summary,
-        show_in_portfolio: true,
+        show_in_portfolio: false, // GitHub imports always start as DRAFT!
       }),
     });
     const json = (await res.json().catch(() => ({}))) as { project?: StudentProject; error?: string };
     if (res.ok && json.project) {
       setProjects((prev) => [json.project!, ...prev]);
-      setNotice({ variant: "success", text: `Imported "${repo.name}" into My Projects.` });
+      setNotice({
+        variant: "success",
+        text: `Imported "${repo.name}" as a Draft in My Projects. Review it before publishing to your portfolio.`,
+      });
     } else {
       setNotice({ variant: "danger", text: json.error ?? "Could not import repository." });
     }
@@ -428,8 +449,74 @@ export function ProjectsPortfolioWorkspace({
     }
   }
 
-  async function handleSavePortfolio(e: React.FormEvent) {
-    e.preventDefault();
+  async function handleRunProjectReview(proj: StudentProject) {
+    setReviewingId(proj.id);
+    setNotice(null);
+    try {
+      const res = await fetch(`/api/projects/${proj.id}/review`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ aiConsent: reviewAiConsent }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        review?: NonNullable<typeof reviewResult>;
+        publicationStatus?: StudentProject["publication_status"];
+        error?: string;
+      };
+      if (!res.ok || !json.review) {
+        setNotice({ variant: "danger", text: json.error ?? "Could not review project." });
+        return;
+      }
+      setReviewResult(json.review);
+      setReviewModalProj(proj);
+      if (json.publicationStatus) {
+        setProjects((prev) =>
+          prev.map((p) => (p.id === proj.id ? { ...p, publication_status: json.publicationStatus } : p))
+        );
+      }
+    } finally {
+      setReviewingId(null);
+    }
+  }
+
+  async function handleProjectPublishAction(
+    proj: StudentProject,
+    action: "publish" | "unpublish" | "keep_draft"
+  ) {
+    setPublishing(true);
+    setNotice(null);
+    try {
+      const res = await fetch(`/api/projects/${proj.id}/publish`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, confirmed: action === "publish" }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        project?: StudentProject;
+        error?: string;
+      };
+      if (!res.ok || !json.project) {
+        setNotice({ variant: "danger", text: json.error ?? "Publication update failed." });
+        return;
+      }
+      setProjects((prev) => prev.map((p) => (p.id === proj.id ? json.project! : p)));
+      setReviewModalProj(null);
+      setReviewResult(null);
+      setNotice({
+        variant: "success",
+        text:
+          action === "publish"
+            ? `"${proj.title}" is now published and approved for your public portfolio.`
+            : action === "unpublish"
+            ? `"${proj.title}" has been unpublished and hidden from your public portfolio.`
+            : `"${proj.title}" kept as a private draft.`,
+      });
+    } finally {
+      setPublishing(false);
+    }
+  }
+
+  async function persistPortfolioSettings() {
     setSavingPf(true);
     setNotice(null);
     try {
@@ -476,6 +563,7 @@ export function ProjectsPortfolioWorkspace({
         return;
       }
       setPfSlug(json.portfolio.slug);
+      setConfirmPortfolioPublish(false);
       setNotice({
         variant: "success",
         text: json.portfolio.is_public
@@ -485,6 +573,16 @@ export function ProjectsPortfolioWorkspace({
     } finally {
       setSavingPf(false);
     }
+  }
+
+  async function handleSavePortfolio(e: React.FormEvent) {
+    e.preventDefault();
+    // Require explicit portfolio-wide confirmation modal when making portfolio public!
+    if (pfPublic && !initialPortfolio?.is_public) {
+      setConfirmPortfolioPublish(true);
+      return;
+    }
+    await persistPortfolioSettings();
   }
 
   async function handleRefreshFromResume() {
@@ -541,7 +639,7 @@ export function ProjectsPortfolioWorkspace({
       <header className="flex flex-wrap items-end justify-between gap-4 border-b border-border-subtle pb-4">
         <div>
           <p className="text-xs font-semibold uppercase tracking-[0.14em] text-gold-hover">
-            Phase 2 · Showcase &amp; Engineering
+            Showcase &amp; Engineering
           </p>
           <h1 className="mt-1 font-display text-[30px] sm:text-[34px] font-medium text-ink tracking-[-0.025em]">
             Projects &amp; Portfolio
@@ -598,17 +696,45 @@ export function ProjectsPortfolioWorkspace({
                         <Badge variant="emerald" className="capitalize">
                           {proj.status.replaceAll("_", " ")}
                         </Badge>
+                        <Badge
+                          variant={
+                            (proj.publication_status ?? (proj.show_in_portfolio ? "published" : "draft")) === "published"
+                              ? "success"
+                              : proj.publication_status === "ready_to_publish"
+                              ? "gold"
+                              : proj.publication_status === "needs_review"
+                              ? "warning"
+                              : "neutral"
+                          }
+                          className="capitalize"
+                        >
+                          {(proj.publication_status ?? (proj.show_in_portfolio ? "published" : "draft")).replaceAll("_", " ")}
+                        </Badge>
                         <Badge variant="neutral">{proj.category}</Badge>
                         {proj.is_featured && <Badge variant="gold">Featured</Badge>}
-                        {proj.show_in_portfolio && (
-                          <span className="text-[11px] text-ink-subtle inline-flex items-center gap-1">
-                            <Globe className="h-3 w-3" /> In portfolio
-                          </span>
-                        )}
                       </div>
                       <CardTitle className="pt-1">{proj.title}</CardTitle>
                     </div>
-                    <div className="flex items-center gap-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {(proj.publication_status ?? (proj.show_in_portfolio ? "published" : "draft")) === "published" ? (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          loading={publishing}
+                          onClick={() => void handleProjectPublishAction(proj, "unpublish")}
+                        >
+                          Unpublish
+                        </Button>
+                      ) : (
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          loading={reviewingId === proj.id}
+                          onClick={() => void handleRunProjectReview(proj)}
+                        >
+                          Review project
+                        </Button>
+                      )}
                       <Button variant="outline" size="sm" onClick={() => openEditProject(proj)}>
                         Edit
                       </Button>
@@ -1100,15 +1226,16 @@ export function ProjectsPortfolioWorkspace({
             <Input label="Repository URL" type="url" value={pRepo} onChange={(e) => setPRepo(e.target.value)} placeholder="https://github.com/..." />
             <Input label="Live URL" type="url" value={pLive} onChange={(e) => setPLive(e.target.value)} placeholder="https://..." />
           </div>
-          <div className="flex flex-wrap gap-5 pt-1 text-xs text-ink-secondary">
-            <label className="flex items-center gap-2 cursor-pointer">
-              <input type="checkbox" checked={pShowPortfolio} onChange={(e) => setPShowPortfolio(e.target.checked)} className="h-4 w-4 accent-emerald" />
-              Show in public portfolio
-            </label>
+          <div className="flex flex-wrap items-center justify-between gap-4 pt-1 text-xs text-ink-secondary">
             <label className="flex items-center gap-2 cursor-pointer">
               <input type="checkbox" checked={pFeatured} onChange={(e) => setPFeatured(e.target.checked)} className="h-4 w-4 accent-emerald" />
               Mark as featured
             </label>
+            <span className="text-[11.5px] text-ink-muted">
+              {editingId
+                ? `Current visibility: ${(projects.find((x) => x.id === editingId)?.publication_status ?? "draft").replaceAll("_", " ")}. Use "Review project" to publish.`
+                : "New projects save as Draft (private) until reviewed and published."}
+            </span>
           </div>
           <div className="flex justify-end gap-2 pt-3 border-t border-border-subtle">
             <Button variant="outline" size="sm" onClick={() => setModalOpen(false)}>Cancel</Button>
@@ -1128,6 +1255,163 @@ export function ProjectsPortfolioWorkspace({
         onConfirm={handleDeleteProject}
         onCancel={() => setDeleteTarget(null)}
       />
+
+      {/* Project Readiness Review & Explicit Publication Decision Modal */}
+      <Modal
+        open={Boolean(reviewModalProj && reviewResult)}
+        onClose={() => {
+          setReviewModalProj(null);
+          setReviewResult(null);
+        }}
+        title="Your project has been reviewed."
+        className="max-w-xl"
+      >
+        {reviewModalProj && reviewResult && (
+          <div className="space-y-4 text-sm">
+            <div className="flex items-center justify-between gap-2">
+              <p className="font-semibold text-ink">{reviewModalProj.title}</p>
+              <Badge variant={reviewResult.status === "ready_to_publish" ? "success" : "warning"}>
+                Readiness: {reviewResult.score}%
+              </Badge>
+            </div>
+
+            {reviewResult.completed.length > 0 && (
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-[0.08em] text-success mb-1">Completed</p>
+                <ul className="list-disc pl-4 text-xs text-ink-secondary space-y-0.5">
+                  {reviewResult.completed.map((c, i) => <li key={i}>{c}</li>)}
+                </ul>
+              </div>
+            )}
+
+            {reviewResult.missing.length > 0 && (
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-[0.08em] text-warning mb-1">Missing Information</p>
+                <ul className="list-disc pl-4 text-xs text-ink-secondary space-y-0.5">
+                  {reviewResult.missing.map((m, i) => <li key={i}>{m}</li>)}
+                </ul>
+              </div>
+            )}
+
+            {reviewResult.invalidLinks.length > 0 && (
+              <Alert variant="danger" title="Fix invalid links before publishing">
+                {reviewResult.invalidLinks.join(" · ")}
+              </Alert>
+            )}
+
+            {(reviewResult.suggestions.length > 0 || (reviewResult.aiSuggestions?.length ?? 0) > 0) && (
+              <div className="rounded-[var(--radius-md)] bg-canvas-subtle/50 border border-border-subtle p-3 space-y-1.5 text-xs">
+                <p className="font-semibold text-ink">Suggested Improvements</p>
+                <ul className="list-disc pl-4 text-ink-secondary space-y-0.5">
+                  {reviewResult.suggestions.map((s, i) => <li key={i}>{s}</li>)}
+                  {(reviewResult.aiSuggestions ?? []).map((s, i) => (
+                    <li key={`ai-${i}`}><span className="font-medium text-emerald">[AI suggestion]</span> {s}</li>
+                  ))}
+                </ul>
+                {reviewResult.aiNote && <p className="text-[11px] text-ink-muted">{reviewResult.aiNote}</p>}
+              </div>
+            )}
+
+            <label className="flex items-center gap-2 text-xs text-ink-muted cursor-pointer">
+              <input
+                type="checkbox"
+                checked={reviewAiConsent}
+                onChange={(e) => setReviewAiConsent(e.target.checked)}
+                className="h-3.5 w-3.5 accent-emerald"
+              />
+              Allow optional AI phrasing critique on next review (never invents details).
+            </label>
+
+            <div className="border-t border-border-subtle pt-3 space-y-3">
+              <p className="font-medium text-ink text-sm">
+                Would you like to include this project in your public portfolio?
+              </p>
+              <div className="flex flex-wrap justify-end gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    const proj = reviewModalProj;
+                    setReviewModalProj(null);
+                    setReviewResult(null);
+                    openEditProject(proj);
+                  }}
+                >
+                  Edit project
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  loading={publishing}
+                  onClick={() => void handleProjectPublishAction(reviewModalProj, "keep_draft")}
+                >
+                  Keep as draft
+                </Button>
+                <Button
+                  size="sm"
+                  loading={publishing}
+                  disabled={reviewResult.invalidLinks.length > 0}
+                  onClick={() => void handleProjectPublishAction(reviewModalProj, "publish")}
+                >
+                  Publish project
+                </Button>
+              </div>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* Portfolio-Wide Publication Confirmation Modal */}
+      <Modal
+        open={confirmPortfolioPublish}
+        onClose={() => setConfirmPortfolioPublish(false)}
+        title="Confirm Public Portfolio Visibility"
+        className="max-w-lg"
+      >
+        <div className="space-y-4 text-sm">
+          <Alert variant="warning" title="Review what visitors will see">
+            Making your portfolio public exposes ONLY the explicitly approved items below at{" "}
+            <code className="font-mono-code">/portfolio/{pfSlug}</code>.
+          </Alert>
+          <div className="space-y-1.5 text-xs">
+            <p className="font-semibold text-ink">
+              Published projects ({projects.filter((p) => (p.publication_status ?? (p.show_in_portfolio ? "published" : "draft")) === "published").length})
+            </p>
+            {projects.filter((p) => (p.publication_status ?? (p.show_in_portfolio ? "published" : "draft")) === "published").length === 0 ? (
+              <p className="text-ink-muted">No projects are published yet. Draft projects stay private.</p>
+            ) : (
+              <ul className="list-disc pl-4 text-ink-secondary">
+                {projects
+                  .filter((p) => (p.publication_status ?? (p.show_in_portfolio ? "published" : "draft")) === "published")
+                  .map((p) => <li key={p.id}>{p.title}</li>)}
+              </ul>
+            )}
+          </div>
+          <div className="space-y-1.5 text-xs">
+            <p className="font-semibold text-ink">Visible personal fields</p>
+            <div className="flex flex-wrap gap-1.5">
+              {showEmail && <Badge variant="danger">Email (personal)</Badge>}
+              {showPhone && <Badge variant="danger">Phone (personal)</Badge>}
+              {showCollege && <Badge variant="neutral">College</Badge>}
+              {showCourse && <Badge variant="neutral">Course</Badge>}
+              {showSkills && <Badge variant="neutral">Skills</Badge>}
+              {showEducation && <Badge variant="neutral">Education</Badge>}
+              {showExperience && <Badge variant="neutral">Experience</Badge>}
+              {showInternships && <Badge variant="neutral">Internships</Badge>}
+              {showCertifications && <Badge variant="neutral">Certifications</Badge>}
+              {showAchievements && <Badge variant="neutral">Achievements</Badge>}
+            </div>
+          </div>
+          <div className="flex justify-end gap-2 pt-2 border-t border-border-subtle">
+            <Button variant="outline" size="sm" onClick={() => setConfirmPortfolioPublish(false)}>
+              Cancel
+            </Button>
+            <Button size="sm" loading={savingPf} onClick={() => void persistPortfolioSettings()}>
+              Confirm &amp; publish portfolio
+            </Button>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }

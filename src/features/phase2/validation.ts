@@ -244,7 +244,7 @@ export const projectCreateSchema = z
     github_repo_full_name: optStr(200),
     ai_summary: optStr(2000),
     is_featured: z.boolean().default(false),
-    show_in_portfolio: z.boolean().default(true),
+    show_in_portfolio: z.boolean().default(false),
   })
   .refine(
     (p) => !p.start_date || !p.end_date || p.end_date >= p.start_date,

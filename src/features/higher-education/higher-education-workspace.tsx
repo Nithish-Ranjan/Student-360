@@ -88,7 +88,7 @@ export function HigherEducationLocked({
     <div className="max-w-3xl space-y-6">
       <header className="border-b border-border-subtle pb-4">
         <p className="text-xs font-semibold uppercase tracking-[0.14em] text-gold-hover">
-          Phase 3 · Final-Year Verification Gate
+          Final-Year Access
         </p>
         <h1 className="mt-1 font-display text-[30px] sm:text-[34px] font-medium text-ink tracking-[-0.025em]">
           Higher Education
@@ -306,7 +306,7 @@ export function HigherEducationWorkspace({
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <p className="text-xs font-semibold uppercase tracking-[0.14em] text-gold-hover">
-              Phase 3 · Postgraduate &amp; Admissions
+              Postgraduate &amp; Admissions
             </p>
             <Badge variant="success">
               Unlocked · Year {eligibility.currentAcademicYear} of {eligibility.courseDurationYears}
@@ -326,7 +326,7 @@ export function HigherEducationWorkspace({
       </header>
 
       {migrationWarning && (
-        <Alert variant="warning" title="Phase 3 migration required">
+        <Alert variant="warning" title="Database migration required">
           {migrationWarning}
         </Alert>
       )}

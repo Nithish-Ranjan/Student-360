@@ -19,6 +19,7 @@ import type {
   SavedResearchPaper,
 } from "@/types/phase3";
 import { TabsBar } from "@/components/ui/tabs";
+import { Modal } from "@/components/ui/modal";
 import {
   Badge,
   Card,
@@ -64,6 +65,9 @@ export function ResearchWorkspace({
   const [ideaDesc, setIdeaDesc] = React.useState("");
   const [ideaTags, setIdeaTags] = React.useState("");
   const [noteDrafts, setNoteDrafts] = React.useState<Record<string, string>>({});
+  const [sharePaper, setSharePaper] = React.useState<SavedResearchPaper | null>(null);
+  const [shareIdea, setShareIdea] = React.useState<ResearchIdea | null>(null);
+  const [copiedNotice, setCopiedNotice] = React.useState<string | null>(null);
 
   async function handleSearch(e?: React.FormEvent) {
     if (e) e.preventDefault();
@@ -192,7 +196,7 @@ export function ResearchWorkspace({
     <div className="space-y-6">
       <header className="border-b border-border-subtle pb-4">
         <p className="text-xs font-semibold uppercase tracking-[0.14em] text-gold-hover">
-          Phase 3 · OpenAlex · Crossref · arXiv
+          Scholarly Discovery
         </p>
         <h1 className="mt-1 font-display text-[30px] sm:text-[34px] font-medium text-ink tracking-[-0.025em]">
           Research &amp; Innovation
@@ -203,7 +207,7 @@ export function ResearchWorkspace({
       </header>
 
       {migrationWarning && (
-        <Alert variant="warning" title="Phase 3 migration required">
+        <Alert variant="warning" title="Database migration required">
           {migrationWarning}
         </Alert>
       )}
@@ -333,6 +337,7 @@ export function ResearchWorkspace({
                   <div>
                     <div className="flex flex-wrap gap-1.5 mb-1">
                       <Badge variant="emerald" className="uppercase text-[10px]">{p.source_provider}</Badge>
+                      <Badge variant="neutral">Saved External Source</Badge>
                       <Badge variant="neutral" className="capitalize">{p.reading_status.replaceAll("_", " ")}</Badge>
                     </div>
                     <CardTitle>{p.title}</CardTitle>
@@ -400,10 +405,22 @@ export function ResearchWorkspace({
                     onChange={(e) => setNoteDrafts((prev) => ({ ...prev, [p.id]: e.target.value }))}
                     className="min-h-[72px]"
                   />
-                  <div className="flex justify-between items-center">
-                    <a href={p.source_url} target="_blank" rel="noopener noreferrer" className="text-xs font-semibold text-emerald hover:underline inline-flex items-center gap-1">
-                      Original source <ExternalLink className="h-3 w-3" />
-                    </a>
+                  <div className="flex flex-wrap justify-between items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-3">
+                      <a href={p.source_url} target="_blank" rel="noopener noreferrer" className="text-xs font-semibold text-emerald hover:underline inline-flex items-center gap-1">
+                        Original source <ExternalLink className="h-3 w-3" />
+                      </a>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => {
+                          setCopiedNotice(null);
+                          setSharePaper(p);
+                        }}
+                      >
+                        Review &amp; share citation
+                      </Button>
+                    </div>
                     <Button
                       size="sm"
                       variant="outline"
@@ -435,15 +452,117 @@ export function ResearchWorkspace({
             <Card key={idea.id}>
               <CardHeader>
                 <div>
+                  <div className="flex items-center gap-2 mb-1">
+                    <Badge variant="neutral">Draft Student Idea</Badge>
+                    <Badge variant="neutral" className="capitalize">{idea.status}</Badge>
+                  </div>
                   <CardTitle>{idea.title}</CardTitle>
-                  <CardDescription className="capitalize">{idea.status}</CardDescription>
                 </div>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    setCopiedNotice(null);
+                    setShareIdea(idea);
+                  }}
+                >
+                  Preview &amp; share
+                </Button>
               </CardHeader>
               {idea.description && <CardContent className="text-sm text-ink-secondary pt-0">{idea.description}</CardContent>}
             </Card>
           ))}
         </div>
       )}
+
+      {/* Explicit Confirmation Dialog: Share External Paper Citation */}
+      <Modal
+        open={Boolean(sharePaper)}
+        onClose={() => setSharePaper(null)}
+        title="Review Citation Before Sharing"
+      >
+        {sharePaper && (
+          <div className="space-y-3 text-sm">
+            <Alert variant="info" title="External publication attribution">
+              This is a saved external publication from <strong className="uppercase">{sharePaper.source_provider}</strong> — it is NOT labeled as your own authored publication.
+            </Alert>
+            <div className="rounded-[var(--radius-md)] border border-border bg-canvas-subtle/50 p-3.5 space-y-1.5 text-xs">
+              <p className="font-semibold text-ink text-sm">{sharePaper.title}</p>
+              <p className="text-ink-secondary">
+                <strong>Authors:</strong> {sharePaper.authors.join(", ") || "Not listed"}
+              </p>
+              <p className="text-ink-secondary">
+                <strong>Source:</strong> {sharePaper.venue ?? sharePaper.source_provider}
+                {sharePaper.published_date ? ` (${sharePaper.published_date})` : ""}
+              </p>
+              {sharePaper.doi && (
+                <p className="font-mono-code text-ink-secondary">
+                  <strong>DOI:</strong> {sharePaper.doi}
+                </p>
+              )}
+              {sharePaper.abstract && (
+                <p className="text-ink-muted line-clamp-4 pt-1">{sharePaper.abstract}</p>
+              )}
+            </div>
+            {copiedNotice && <Alert variant="success">{copiedNotice}</Alert>}
+            <div className="flex flex-wrap justify-end gap-2 pt-2">
+              <Button variant="outline" size="sm" onClick={() => setSharePaper(null)}>
+                Cancel
+              </Button>
+              <Button
+                size="sm"
+                onClick={async () => {
+                  const text = `${sharePaper.authors.join(", ")} — "${sharePaper.title}" (${sharePaper.venue ?? sharePaper.source_provider}${sharePaper.published_date ? `, ${sharePaper.published_date}` : ""})${sharePaper.doi ? ` DOI: ${sharePaper.doi}` : ""} · Source: ${sharePaper.source_url}`;
+                  await navigator.clipboard?.writeText(text).catch(() => {});
+                  setCopiedNotice("Properly attributed citation copied to clipboard.");
+                }}
+              >
+                Confirm &amp; copy attributed citation
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* Explicit Confirmation Dialog: Share Student Research Idea */}
+      <Modal
+        open={Boolean(shareIdea)}
+        onClose={() => setShareIdea(null)}
+        title="Review Research Idea Before Sharing"
+      >
+        {shareIdea && (
+          <div className="space-y-3 text-sm">
+            <Alert variant="warning" title="Confirm before sharing publicly">
+              Only share draft research notes you are ready to disclose. This does not mark the idea as a peer-reviewed publication.
+            </Alert>
+            <div className="rounded-[var(--radius-md)] border border-border bg-canvas-subtle/50 p-3.5 space-y-1.5 text-xs">
+              <p className="font-semibold text-ink text-sm">{shareIdea.title}</p>
+              {shareIdea.description && <p className="text-ink-secondary whitespace-pre-line">{shareIdea.description}</p>}
+              {shareIdea.topic_tags.length > 0 && (
+                <div className="flex flex-wrap gap-1 pt-1">
+                  {shareIdea.topic_tags.map((t) => <Badge key={t} variant="neutral">{t}</Badge>)}
+                </div>
+              )}
+            </div>
+            {copiedNotice && <Alert variant="success">{copiedNotice}</Alert>}
+            <div className="flex flex-wrap justify-end gap-2 pt-2">
+              <Button variant="outline" size="sm" onClick={() => setShareIdea(null)}>
+                Keep private
+              </Button>
+              <Button
+                size="sm"
+                onClick={async () => {
+                  const text = `Research Idea (Draft): ${shareIdea.title}\n${shareIdea.description ?? ""}`.trim();
+                  await navigator.clipboard?.writeText(text).catch(() => {});
+                  setCopiedNotice("Draft research idea summary copied for sharing.");
+                }}
+              >
+                Confirm &amp; copy summary
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

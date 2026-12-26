@@ -279,7 +279,7 @@ export function ScholarshipsWorkspace({
       <header className="flex flex-wrap items-end justify-between gap-4 border-b border-border-subtle pb-4">
         <div>
           <p className="text-xs font-semibold uppercase tracking-[0.14em] text-gold-hover">
-            Phase 3 · Funding &amp; Schemes
+            Funding &amp; Schemes
           </p>
           <h1 className="mt-1 font-display text-[30px] sm:text-[34px] font-medium text-ink tracking-[-0.025em]">
             Scholarships &amp; Government Schemes
@@ -295,7 +295,7 @@ export function ScholarshipsWorkspace({
       </header>
 
       {migrationWarning && (
-        <Alert variant="warning" title="Phase 3 migration required">
+        <Alert variant="warning" title="Database migration required">
           {migrationWarning}
         </Alert>
       )}

@@ -48,6 +48,7 @@ STUDENT 360 — Phase 1 & Phase 2 Setup & Execution Guide
      7) supabase/migrations/0007_phase3_opportunities_higher_ed.sql
      8) supabase/migrations/0008_phase3_final_review_corrections.sql
      9) supabase/migrations/0009_phase3_verification_hardening.sql
+     10) supabase/migrations/0010_project_publication_workflow.sql
    Optional SQL security check (rolls back cleanly, zero data modified):
      supabase/tests/0009_verification_security_checks.sql
 
