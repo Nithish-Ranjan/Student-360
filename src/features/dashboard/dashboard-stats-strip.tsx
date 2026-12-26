@@ -23,7 +23,7 @@ export function DashboardStatsStrip({ stats }: { stats: DashboardRealStat[] }) {
       {stats.map((st) => (
         <div
           key={st.label}
-          className="rounded-[var(--radius-lg)] bg-surface border border-border px-5 py-4 shadow-xs"
+          className="rounded-[var(--radius-lg)] bg-surface border border-border-subtle px-5 py-4"
         >
           <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-subtle">
             {st.label}

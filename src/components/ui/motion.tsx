@@ -25,7 +25,7 @@ export function NumberOdometer({
   value,
   suffix = "",
   prefix = "",
-  durationMs = 620,
+  durationMs = 420,
   className,
 }: {
   value: number;
@@ -79,55 +79,20 @@ export function NumberOdometer({
 }
 
 /**
- * 2. Text Decode — subtle calm character reveal for headings / JARVIS labels.
- *    Full final text stays immediately readable to screen readers.
+ * 2. Text Decode (Restrained Edition) — calm subtle opacity/y settle reveal
+ *    with ZERO noisy random glyph scrambling. Instant screen-reader legibility.
  */
 export function TextDecode({
   text,
   className,
-  durationMs = 420,
 }: {
   text: string;
   className?: string;
   durationMs?: number;
 }) {
-  const reduced = usePrefersReducedMotion();
-  const [revealed, setRevealed] = React.useState(text);
-
-  React.useEffect(() => {
-    if (reduced || !text) {
-      setRevealed(text);
-      return;
-    }
-    const glyphs = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
-    const startTime = performance.now();
-    let raf = 0;
-
-    const tick = (now: number) => {
-      const progress = Math.min(1, (now - startTime) / durationMs);
-      const settled = Math.floor(progress * text.length);
-      if (progress >= 1) {
-        setRevealed(text);
-        return;
-      }
-      let out = text.slice(0, settled);
-      const nextChunk = Math.min(text.length, settled + 3);
-      for (let i = settled; i < nextChunk; i++) {
-        const ch = text[i]!;
-        out += ch === " " || ch === "," || ch === "." ? ch : glyphs[(i * 7 + Math.floor(now / 40)) % glyphs.length]!;
-      }
-      setRevealed(out + text.slice(nextChunk));
-      raf = requestAnimationFrame(tick);
-    };
-
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [text, durationMs, reduced]);
-
   return (
-    <span className={className}>
-      <span className="sr-only">{text}</span>
-      <span aria-hidden="true">{revealed}</span>
+    <span key={text} className={cn("text-settle inline-block", className)}>
+      {text}
     </span>
   );
 }

@@ -118,21 +118,19 @@ kbd,
   font-variant-numeric: tabular-nums;
 }
 
-/* Clear, accessible keyboard focus indicator (never removed) */
+/* Clear, accessible keyboard focus indicator (crisp, never removed) */
 :focus-visible {
   outline: 2px solid var(--color-forest-sage);
   outline-offset: 2px;
-  box-shadow: 0 0 0 4px rgba(73, 102, 83, 0.14);
 }
 
-/* Subtle eased multi-stop ivory -> pale-sage gradient (used sparingly) */
+/* Whisper-quiet eased ivory -> pale-sage surface gradient */
 .surface-eased-gradient {
   background: linear-gradient(
     180deg,
     #f7f5ed 0%,
-    #f4f4ec 32%,
-    #eff2e9 68%,
-    #e8ede3 100%
+    #f4f4ec 55%,
+    #eef1e9 100%
   );
 }
 
@@ -299,34 +297,32 @@ kbd,
   transform-origin: center;
 }
 
-/* Interactive card polish (GPU-friendly transform/opacity + sage-tinted shadow) */
+/* Calm interactive card transition (minimal movement, soft sage tint) */
 .card-interactive {
   transition:
-    border-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
-    box-shadow 180ms cubic-bezier(0.22, 1, 0.36, 1),
-    transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+    border-color 160ms ease,
+    box-shadow 160ms ease,
+    background-color 160ms ease;
 }
 
 @media (hover: hover) {
   .card-interactive:hover {
     border-color: var(--color-muted-sage);
     box-shadow: var(--shadow-sm);
-    transform: translateY(-1px);
   }
 }
 
 .card-interactive:active {
-  transform: translateY(0) scale(0.995);
+  transform: scale(0.996);
 }
 
-/* Coordinated group fade entrance (calm, cohesive stagger) */
+/* Subtle coordinated group entrance (no chaotic staggering) */
 .stagger-group > * {
-  animation: page-fade-slide 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: page-fade-slide 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
-.stagger-group > *:nth-child(2) { animation-delay: 40ms; }
-.stagger-group > *:nth-child(3) { animation-delay: 80ms; }
-.stagger-group > *:nth-child(4) { animation-delay: 120ms; }
-.stagger-group > *:nth-child(5) { animation-delay: 160ms; }
+.stagger-group > *:nth-child(2) { animation-delay: 25ms; }
+.stagger-group > *:nth-child(3) { animation-delay: 50ms; }
+.stagger-group > *:nth-child(4) { animation-delay: 75ms; }
 
 /* Drag lift elevation & drop-target feedback */
 .drag-lift {
@@ -436,6 +432,21 @@ kbd,
   flex-shrink: 0;
 }
 
+/* Subtle text-reveal fade (no distracting random glyph scrambling) */
+@keyframes text-settle {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.text-settle {
+  animation: text-settle 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
 /* Respect reduced motion globally */
 @media (prefers-reduced-motion: reduce) {
   .page-enter,
@@ -448,7 +459,8 @@ kbd,
   .jarvis-eq-bar,
   .stagger-group > *,
   .checkmark-draw path,
-  .toast-enter {
+  .toast-enter,
+  .text-settle {
     animation: none !important;
   }
   .card-interactive,
