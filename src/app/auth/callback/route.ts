@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import type { EmailOtpType } from "@supabase/supabase-js";
+import { getRequestOrigin } from "@/lib/config/app-url";
 import { createClient, isServerSupabaseConfigured } from "@/lib/supabase/server";
 
 const ALLOWED_OTP_TYPES = new Set<EmailOtpType>([
@@ -12,7 +13,8 @@ const ALLOWED_OTP_TYPES = new Set<EmailOtpType>([
 ]);
 
 export async function GET(request: Request) {
-  const { searchParams, origin } = new URL(request.url);
+  const { searchParams } = new URL(request.url);
+  const origin = getRequestOrigin(request);
   const code = searchParams.get("code");
   const tokenHash = searchParams.get("token_hash");
   const type = searchParams.get("type") as EmailOtpType | null;

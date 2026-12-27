@@ -1,5 +1,6 @@
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
+import { getRequestOrigin } from "@/lib/config/app-url";
 import { requireAuthenticatedUser } from "@/lib/security/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
 import {
@@ -18,7 +19,8 @@ function redirectWithError(origin: string, message: string) {
 }
 
 export async function GET(request: Request) {
-  const { origin, searchParams } = new URL(request.url);
+  const { searchParams } = new URL(request.url);
+  const origin = getRequestOrigin(request);
   const code = searchParams.get("code");
   const state = searchParams.get("state");
   const ghError = searchParams.get("error");

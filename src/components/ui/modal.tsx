@@ -36,7 +36,7 @@ export function Modal({
       role="dialog"
       aria-modal="true"
       aria-label={title}
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4"
     >
       <div
         className="fixed inset-0 bg-ink/35 backdrop-blur-[1px]"
@@ -45,13 +45,13 @@ export function Modal({
       />
       <div
         className={cn(
-          "modal-enter relative z-10 w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-[var(--radius-xl)] bg-surface border border-border shadow-lg",
+          "modal-enter relative z-10 w-full max-w-lg max-h-[90svh] overflow-y-auto rounded-[var(--radius-xl)] bg-surface border border-border shadow-lg",
           className
         )}
       >
-        <div className="flex items-start justify-between gap-4 border-b border-border-subtle px-6 py-4">
-          <div>
-            <h3 className="font-display text-xl font-medium text-ink">{title}</h3>
+        <div className="flex items-start justify-between gap-3 sm:gap-4 border-b border-border-subtle px-4 py-3.5 sm:px-6 sm:py-4">
+          <div className="min-w-0">
+            <h3 className="font-display text-lg sm:text-xl font-medium text-ink">{title}</h3>
             {description && (
               <p className="mt-0.5 text-xs text-ink-muted">{description}</p>
             )}
@@ -65,7 +65,7 @@ export function Modal({
             <X className="h-4 w-4" />
           </button>
         </div>
-        <div className="p-6">{children}</div>
+        <div className="p-4 sm:p-6">{children}</div>
       </div>
     </div>
   );

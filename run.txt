@@ -72,7 +72,14 @@ STUDENT 360 — Phase 1 & Phase 2 Setup & Execution Guide
      npm test
      npm run build
 
-7. Run Locally
-     Development:  npm run dev
-     Production:   npm run build && npm start
-   Open http://localhost:3000
+7. Run Locally (Development — separate from Vercel production)
+     Local laptop only:         npm run dev            (http://localhost:3000)
+     Local + same-Wi-Fi phone:  npm run dev:lan        (auto-detects active Wi-Fi/Ethernet IP; ignores VirtualBox/VPN)
+     Production check locally:  npm run build && npm start
+
+   Important:
+     - Never run `npm run build` while `next dev` is running on the same `.next/` directory
+       (causes HTTP 404 on `/_next/static/css/app/layout.css` and unstyled HTML).
+     - Permanent network-independent access from any Wi-Fi or mobile data MUST use Vercel:
+       connect GitHub repo `Nithish-Ranjan/Student-360`, branch `main`, set env vars in Vercel,
+       and register the Vercel HTTPS URL in Supabase Auth & GitHub OAuth callbacks.

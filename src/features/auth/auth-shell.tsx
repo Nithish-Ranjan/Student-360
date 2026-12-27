@@ -15,7 +15,7 @@ export function AuthShell({
   return (
     <div className="min-h-[100svh] w-full grid grid-cols-1 lg:grid-cols-12 bg-canvas overflow-x-clip">
       {/* Left panel: clean, distraction-free authentication form */}
-      <main className="lg:col-span-6 xl:col-span-5 flex flex-col justify-between px-6 py-8 sm:px-10 md:px-14 lg:px-12 xl:px-16">
+      <main className="lg:col-span-6 xl:col-span-5 flex flex-col justify-between px-4 py-6 sm:px-10 sm:py-8 md:px-14 lg:px-12 xl:px-16">
         <header className="flex items-center justify-between">
           <BrandLogo />
           <span className="hidden sm:inline-flex items-center rounded-full border border-border bg-canvas-subtle px-3 py-1 text-[11px] font-medium text-ink-muted tracking-[0.04em]">

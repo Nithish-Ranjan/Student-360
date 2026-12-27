@@ -56,12 +56,12 @@ export function JarvisOrb() {
 
   return (
     <div
-      className="no-print fixed bottom-5 right-5 z-40 flex flex-col items-end gap-2.5 pointer-events-none"
+      className="no-print fixed bottom-[max(1rem,env(safe-area-inset-bottom))] right-4 sm:bottom-5 sm:right-5 z-40 flex flex-col items-end gap-2.5 pointer-events-none"
       aria-live="polite"
     >
       {/* Confirmation prompt only when a mutating action awaits explicit approval */}
       {state === "WAITING_FOR_CONFIRMATION" && pendingAction && (
-        <div className="modal-enter pointer-events-auto max-w-[300px] rounded-[var(--radius-lg)] bg-surface border border-gold-border px-4 py-3.5 shadow-md">
+        <div className="modal-enter pointer-events-auto max-w-[calc(100vw-2rem)] sm:max-w-[300px] rounded-[var(--radius-lg)] bg-surface border border-gold-border px-4 py-3.5 shadow-md">
           <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-gold-hover">
             JARVIS Confirmation
           </p>

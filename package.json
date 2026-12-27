@@ -5,6 +5,7 @@
   "description": "STUDENT 360 — Intelligent all-in-one student development ecosystem (Phase 1: Foundation, Authentication, Student Profile & JARVIS)",
   "scripts": {
     "dev": "next dev",
+    "dev:lan": "node scripts/dev-lan.mjs",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",

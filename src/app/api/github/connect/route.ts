@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { getRequestOrigin } from "@/lib/config/app-url";
 import { handleApiError, requireAuthenticatedUser } from "@/lib/security/auth";
 import {
   getGitHubCallbackUrl,
@@ -9,7 +10,8 @@ import { createSignedOAuthState } from "@/lib/security/crypto";
 
 export async function GET(request: Request) {
   try {
-    const { origin, searchParams } = new URL(request.url);
+    const { searchParams } = new URL(request.url);
+    const origin = getRequestOrigin(request);
     const { user } = await requireAuthenticatedUser();
 
     if (!isGitHubOAuthConfigured()) {

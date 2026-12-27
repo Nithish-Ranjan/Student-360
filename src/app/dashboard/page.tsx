@@ -76,12 +76,12 @@ export default async function DashboardPage() {
     <AppShell userName={profile.full_name} userEmail={userEmail}>
       <div className="space-y-6">
         {/* Greeting header (subtle eased ivory -> pale-sage gradient, fewer alignment lines) */}
-        <section className="surface-eased-gradient rounded-[var(--radius-xl)] px-6 py-6 sm:px-7 flex flex-col sm:flex-row sm:items-end justify-between gap-4 border border-border-subtle">
+        <section className="surface-eased-gradient rounded-[var(--radius-xl)] px-4 py-5 sm:px-7 sm:py-6 flex flex-col sm:flex-row sm:items-end justify-between gap-4 border border-border-subtle">
           <div>
             <p className="text-xs font-semibold uppercase tracking-[0.14em] text-gold-hover">
               Personal Workspace · STUDENT 360
             </p>
-            <h1 className="mt-1.5 font-display text-[30px] sm:text-[34px] font-medium text-ink tracking-[-0.025em] leading-tight">
+            <h1 className="mt-1.5 font-display text-[26px] sm:text-[34px] font-medium text-ink tracking-[-0.025em] leading-tight">
               <TextDecode text={`${getTimeGreeting()}, ${firstName}`} durationMs={360} />
             </h1>
             <p className="mt-1 text-[14.5px] text-ink-muted">

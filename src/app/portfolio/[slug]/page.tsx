@@ -40,7 +40,7 @@ export default async function PublicPortfolioPage({
 
   if (!isServerSupabaseConfigured()) {
     return (
-      <div className="min-h-screen bg-ivory flex items-center justify-center p-6">
+      <div className="min-h-[100svh] bg-ivory flex items-center justify-center p-6">
         <div className="max-w-md rounded-[var(--radius-xl)] bg-surface border border-border p-8 text-center shadow-sm space-y-2">
           <h1 className="font-display text-2xl text-ink">Portfolio Unavailable</h1>
           <p className="text-sm text-ink-muted">Supabase Cloud is not configured in this environment.</p>
@@ -56,7 +56,7 @@ export default async function PublicPortfolioPage({
 
   if (error || !data) {
     return (
-      <div className="min-h-screen bg-ivory flex flex-col items-center justify-center p-6 gap-6">
+      <div className="min-h-[100svh] bg-ivory flex flex-col items-center justify-center p-6 gap-6">
         <BrandLogo />
         <div className="max-w-md rounded-[var(--radius-xl)] bg-surface border border-border p-8 text-center shadow-sm space-y-3">
           <h1 className="font-display text-2xl text-ink">Portfolio Not Found</h1>
@@ -524,7 +524,7 @@ export default async function PublicPortfolioPage({
               {pf.college_name || "STUDENT 360 Showcase"}
             </span>
           </div>
-          <h1 className="font-display text-5xl sm:text-6xl font-medium tracking-[-0.03em] leading-[1.06] text-ink max-w-4xl">
+          <h1 className="font-display text-4xl sm:text-5xl md:text-6xl font-medium tracking-[-0.03em] leading-[1.06] text-ink max-w-4xl break-words">
             {pf.full_name}
           </h1>
           {pf.headline && (

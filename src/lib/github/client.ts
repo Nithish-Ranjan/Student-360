@@ -32,8 +32,19 @@ export function getGitHubConfigIssues(): string[] {
 }
 
 export function getGitHubCallbackUrl(origin: string): string {
-  const base = process.env.NEXT_PUBLIC_APP_URL?.trim() || origin;
-  return `${base.replace(/\/$/, "")}/api/github/callback`;
+  const explicit = process.env.NEXT_PUBLIC_APP_URL?.trim();
+  if (explicit && /^https?:\/\//i.test(explicit)) {
+    const isLocalExplicit = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(explicit);
+    const isRemoteOrigin = !/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
+    if (!(isLocalExplicit && isRemoteOrigin)) {
+      return `${explicit.replace(/\/+$/, "")}/api/github/callback`;
+    }
+  }
+  const vercelProd = process.env.VERCEL_PROJECT_PRODUCTION_URL?.trim();
+  if (vercelProd && !origin.includes("localhost")) {
+    return `https://${vercelProd.replace(/^https?:\/\//i, "").replace(/\/+$/, "")}/api/github/callback`;
+  }
+  return `${origin.replace(/\/+$/, "")}/api/github/callback`;
 }
 
 /**

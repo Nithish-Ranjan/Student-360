@@ -78,7 +78,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
       {children}
       <div
         aria-label="Notifications"
-        className="no-print fixed bottom-20 sm:bottom-5 left-4 right-4 sm:left-auto sm:right-5 z-[60] flex flex-col gap-2.5 sm:w-[360px] pointer-events-none"
+        className="no-print fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] sm:bottom-24 left-4 right-4 sm:left-auto sm:right-5 z-[60] flex flex-col gap-2.5 sm:w-[360px] pointer-events-none"
       >
         {items.map((item) => {
           const style = VARIANT_STYLES[item.variant];

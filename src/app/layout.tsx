@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Fraunces, Plus_Jakarta_Sans } from "next/font/google";
 import "./globals.css";
+import { getAppBaseUrl } from "@/lib/config/app-url";
 import { JarvisProvider } from "@/components/jarvis/jarvis-provider";
 import { ToastProvider } from "@/components/ui/toast";
 
@@ -17,11 +18,7 @@ const fraunces = Fraunces({
 });
 
 export const metadata: Metadata = {
-  metadataBase: new URL(
-    process.env.NEXT_PUBLIC_APP_URL?.startsWith("http")
-      ? process.env.NEXT_PUBLIC_APP_URL
-      : "http://localhost:3000"
-  ),
+  metadataBase: new URL(getAppBaseUrl()),
   title: {
     default: "STUDENT 360 — Your Academic & Career Ecosystem",
     template: "%s · STUDENT 360",
@@ -46,6 +43,7 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
+  viewportFit: "cover",
   themeColor: "#f7f5ed",
 };
 

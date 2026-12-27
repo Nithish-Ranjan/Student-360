@@ -58,14 +58,19 @@ export function AppShell({
     setPendingHref(null);
   }, [pathname]);
 
-  // Escape key closes mobile drawer cleanly
+  // Escape key closes mobile drawer cleanly & locks background scroll while open
   React.useEffect(() => {
     if (!mobileOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") setMobileOpen(false);
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKey);
+    };
   }, [mobileOpen]);
 
   const isActive = (href: string) => {
@@ -138,7 +143,7 @@ export function AppShell({
   );
 
   const renderUserFooter = () => (
-    <div className="border-t border-border p-3 space-y-2 bg-surface">
+    <div className="border-t border-border p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] space-y-2 bg-surface">
       <div className="flex items-center gap-2.5 rounded-[var(--radius-md)] px-2.5 py-2">
         <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-emerald-soft border border-emerald-border text-xs font-semibold text-emerald">
           {getInitials(userName)}
@@ -201,10 +206,11 @@ export function AppShell({
       {/* Mobile / Tablet single persistent slide drawer (GPU transform only, zero lag) */}
       <div
         className={cn(
-          "lg:hidden fixed inset-0 z-50 transition-opacity duration-180 ease-out",
+          "lg:hidden fixed inset-0 z-50 h-[100svh] transition-opacity duration-180 ease-out",
           mobileOpen ? "opacity-100 pointer-events-auto" : "opacity-0 pointer-events-none"
         )}
         aria-hidden={!mobileOpen}
+        inert={!mobileOpen ? true : undefined}
       >
         <div
           className="fixed inset-0 bg-ink/25"
